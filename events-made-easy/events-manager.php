@@ -6,7 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /*
 Plugin Name: Events Made Easy
-Version: 3.3.10
+Version: 3.3.11
 Plugin URI: https://www.e-dynamics.be/wordpress
 Description: Manage and display events and memberships. Also includes recurring events; locations; widgets; maps; RSVP; ICAL and RSS feeds; Paypal, Stripe, Mollie and others.
 Author: Franky Van Liedekerke
@@ -35,7 +35,7 @@ along with this program; if not, write to the Free Software
 Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 */
 
-define( 'EME_VERSION', '3.3.10' );
+define( 'EME_VERSION', '3.3.11' );
 define( 'EME_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'EME_INCLUDE_DIR', EME_PLUGIN_DIR . 'includes/' );
 define( 'EME_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -50,6 +50,7 @@ require_once EME_INCLUDE_DIR . 'eme-events.php';
 require_once EME_INCLUDE_DIR . 'eme-calendar.php';
 require_once EME_INCLUDE_DIR . 'eme-widgets.php';
 require_once EME_INCLUDE_DIR . 'eme-rsvp.php';
+require_once EME_INCLUDE_DIR . 'eme-seatlayouts.php';
 require_once EME_INCLUDE_DIR . 'eme-locations.php';
 require_once EME_INCLUDE_DIR . 'eme-people.php';
 require_once EME_INCLUDE_DIR . 'eme-recurrence.php';

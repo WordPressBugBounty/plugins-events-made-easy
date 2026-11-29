@@ -3,8 +3,8 @@ Contributors: liedekef
 Donate link: https://www.e-dynamics.be/wordpress
 Tags: events, memberships, bookings, maps, payment gateways
 Requires at least: 6.0
-Tested up to: 7.1
-Stable tag: 3.3.11
+Tested up to: 7.2
+Stable tag: 3.3.12
 Requires PHP: 8.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -32,7 +32,7 @@ Main features:
 * Calendar management, with holidays integration
 * Several widgets for event listings and calendar
 * Location management, with optional OpenStreetMap integration
-* RSVP bookings with custom fields and dynamic fields, payment tracking, optional approval, discounts
+* RSVP bookings with custom fields and dynamic fields, payment tracking, optional approval, discounts, optional seatmap
 * Protection of forms with internal captcha, Google reCaptcha or hCaptcha
 * Templating for emails, event lists, single events, feeds, RSVP forms, ... with specific placeholders for each
 * Lots of shortcodes and options
@@ -103,6 +103,10 @@ To prevent user-provided text from being executed as a shortcode or EME placehol
 4. Recurrence editing of an event
 
 == Changelog ==
+= 3.3.12  (2026/11/29) =
+* Added the possibility to schedule an event status change at a certain time
+* Better help-indications
+
 = 3.3.11  (2026/11/24) =
 * Location edit now uses the configured balloon format live (also frontend)
 * New: seat maps. Define a seat layout per event (RSVP tab, "Seat layout") and add #_SEATMAP to the booking form (it replaces #_SEATS, also with multiple prices); the selected seats define the number of seats and the price per category. #_SEATLABELS shows the seats of a booking. Not available for recurrences, multibooking or waiting lists.

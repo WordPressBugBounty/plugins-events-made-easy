@@ -88,6 +88,40 @@ function eme_options_input_password( $title, $name, $description ) {
     eme_options_input_type( $title, $name, $description, "password", $option_value);
 }
 
+function eme_options_input_secret( $title, $name, $description, $visible_length = 4 ) {
+    $name   = wp_strip_all_tags( $name );
+    $value  = (string) get_option( $name );
+    $value_length   = mb_strlen($value);
+    $visible_length = intval($visible_length);
+    if ( $visible_length > 0 && $value_length > 2 * $visible_length ) {
+        $masked = $value !== '' ? str_repeat( '•', 8 ) . mb_substr( $value, -1 * $visible_length ) : '';
+    } else {
+        $masked = $value !== '' ? str_repeat( '•', 8 ) : '';
+    }
+?>
+    <tr style='vertical-align:top' id='<?php echo esc_attr( $name ); ?>_row'>
+        <th scope="row"><label for='<?php echo esc_attr( $name ); ?>'><?php echo wp_kses_post( $title ); ?></label></th>
+        <td>
+<?php if ( $value !== '' ): ?>
+            <p><code><?php echo esc_html( $masked ); ?></code>
+            <label>
+                <input type="checkbox" name="<?php echo esc_attr( 'eme_clear_' . $name ); ?>" value="1" title="<?php echo esc_attr__('Check this to clear the existing value on save','events-made-easy');?>">
+                <?php esc_html_e( 'Clear', 'events-made-easy' ); ?>
+            </label>
+            </p>
+            <p class="description"><?php esc_html_e( 'Leave the field below empty to keep the current value.', 'events-made-easy' ); ?></p>
+<?php endif; ?>
+            <input type="password" name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $name ); ?>" value="" autocomplete="new-password" style='width: 95%;' size='45' placeholder="<?php echo $value !== '' ? esc_attr__( 'New value (optional)', 'events-made-easy' ) : esc_attr__( 'Enter a value', 'events-made-easy' ); ?>">
+<?php
+    if ( ! empty( $description ) ) {
+        echo '<br>' . wp_kses_post( $description );
+    }
+?>
+        </td>
+    </tr>
+<?php
+}
+
 function eme_options_textarea( $title, $name, $description, $show_wp_editor = 0, $show_full = 0, $option_value = false ) {
     $name = wp_strip_all_tags( $name );
     if ( ! $option_value ) {
@@ -638,6 +672,38 @@ function eme_ui_number( $option_value, $name, $required = 0, $class = '', $extra
         $extra_attributes .= ' aria-label="' . esc_attr( $name ) . '"';
     }
     return "<input type='number' $extra_attributes name='" . esc_attr( $name ) . "' id='" . esc_attr( $name ) . "' value='" . esc_attr( $option_value ) . "'>";
+}
+
+function eme_help_button( $dialog_id, $aria_label = '' ) {
+    $dialog_id = sanitize_html_class( $dialog_id );
+    if ( empty( $aria_label ) ) {
+        $aria_label = __( 'Help', 'events-made-easy' );
+    } else {
+        // translators: %s is the aria label for the help button
+        $aria_label = sprintf( __( 'Help: %s', 'events-made-easy' ), $aria_label );
+    }
+    return "<button type='button' class='eme-help-btn' aria-label='" . esc_attr( $aria_label ) . "' aria-haspopup='dialog' command='show-modal' commandfor='" . esc_attr( $dialog_id ) . "' data-eme-help-target='" . esc_attr( $dialog_id ) . "'>?</button>";
+}
+
+function eme_help_dialog( $dialog_id, $title, $content ) {
+    $dialog_id = sanitize_html_class( $dialog_id );
+    $title_id  = $dialog_id . '-title';
+    if ( is_array( $content ) ) {
+        $body = '';
+        foreach ( $content as $paragraph ) {
+            $body .= '<p>' . wp_kses_post( $paragraph ) . '</p>';
+        }
+    } else {
+        $body = wp_kses_post( $content );
+    }
+    return "<dialog id='" . esc_attr( $dialog_id ) . "' class='eme-help-dialog' aria-labelledby='" . esc_attr( $title_id ) . "'><h4 id='" . esc_attr( $title_id ) . "'>" . esc_html( $title ) . '</h4>' . $body . "<div class='dialog-footer'><button type='button' command='close' commandfor='" . esc_attr( $dialog_id ) . "' data-eme-help-close>" . esc_html__( 'Close', 'events-made-easy' ) . '</button></div></dialog>';
+}
+
+function eme_help( $dialog_id, $title, $content, $show_button = true ) {
+    if ( $show_button ) {
+        echo eme_help_button( $dialog_id, $title ); //phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- trusted HTML from eme_help_button()
+    }
+    echo eme_help_dialog( $dialog_id, $title, $content ); //phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- trusted HTML from eme_help_dialog()
 }
 
 function eme_get_field_id ( $field_name, $number = 1) {

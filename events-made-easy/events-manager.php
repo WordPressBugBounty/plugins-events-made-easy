@@ -6,7 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /*
 Plugin Name: Events Made Easy
-Version: 3.3.14
+Version: 3.3.15
 Plugin URI: https://www.e-dynamics.be/wordpress
 Description: Manage and display events and memberships. Also includes recurring events; locations; widgets; maps; RSVP; ICAL and RSS feeds; Paypal, Stripe, Mollie and others.
 Author: Franky Van Liedekerke
@@ -35,7 +35,7 @@ along with this program; if not, write to the Free Software
 Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 */
 
-define( 'EME_VERSION', '3.3.14' );
+define( 'EME_VERSION', '3.3.15' );
 define( 'EME_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'EME_INCLUDE_DIR', EME_PLUGIN_DIR . 'includes/' );
 define( 'EME_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -145,6 +145,7 @@ define( 'EME_RSVP_STATUS_USERPENDING', 3 );
 define( 'EME_RSVP_STATUS_PENDING', 2 );
 define( 'EME_RSVP_STATUS_APPROVED', 1 );
 define( 'EME_RSVP_STATUS_TRASH', 0 );
+define( 'EME_RSVP_MAX_SEATS_TO_BOOK', 10000 );
 define( 'EME_PEOPLE_STATUS_ACTIVE', 1 );
 define( 'EME_PEOPLE_STATUS_TRASH', 0 );
 define( 'EME_MEMBER_STATUS_PENDING', 0 );
@@ -392,6 +393,17 @@ function eme_explain_events_page_missing() {
     <?php
 }
 
+function eme_extra_include_is_verified( $file, $signatures ) {
+    $filename = basename( $file );
+    if ( ! is_array( $signatures ) || ! isset( $signatures[ $filename ] ) ||
+         ! is_string( $signatures[ $filename ] ) || ! is_file( $file ) ||
+         is_link( $file ) || ! is_readable( $file ) ) {
+        return false;
+    }
+    $hash = hash_file( 'sha256', $file );
+    return is_string( $hash ) && hash_equals( $signatures[ $filename ], $hash );
+}
+
 function eme_check_extra_include_signatures() {
 	if ( ! file_exists( EME_EXTRA_INCLUDE_DIR ) || ! is_dir( EME_EXTRA_INCLUDE_DIR ) ) {
 		return;
@@ -400,7 +412,7 @@ function eme_check_extra_include_signatures() {
 	$failed = [];
 	foreach ( glob( EME_EXTRA_INCLUDE_DIR . '/eme_*.php' ) as $file ) {
 		$filename = basename( $file );
-		if ( ! isset( $signatures[ $filename ] ) || hash_file( 'sha256', $file ) !== $signatures[ $filename ] ) {
+		if ( ! eme_extra_include_is_verified( $file, $signatures ) ) {
 			$failed[] = $filename;
 		}
 	}
@@ -417,7 +429,7 @@ if (file_exists(EME_EXTRA_INCLUDE_DIR) && is_dir(EME_EXTRA_INCLUDE_DIR)) {
     $add_admin_warning_extra_include_signatures = 0;
 	foreach ( glob( EME_EXTRA_INCLUDE_DIR . '/eme_*.php' ) as $file ) {
 		$filename = basename($file);
-		if (isset($signatures[$filename]) && hash_file('sha256', $file) === $signatures[$filename]) {
+		if ( eme_extra_include_is_verified( $file, $signatures ) ) {
 			require_once($file);
         } else {
             $add_admin_warning_extra_include_signatures = 1;

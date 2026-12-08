@@ -474,7 +474,7 @@ function eme_generate_captchas_html($selected_captcha = '', $eme_captcha_only_lo
     if ( eme_is_admin_request() ) {
         return '';
     }
-    if ( is_null($eme_captcha_only_logged_out)) {
+    if ( $eme_captcha_only_logged_out === null ) {
         $eme_captcha_only_logged_out = get_option( 'eme_captcha_only_logged_out' );
     }
     if ( $eme_captcha_only_logged_out && is_user_logged_in() ) {
@@ -812,7 +812,7 @@ function eme_get_contact( $contact_id = 0 ) {
 }
 
 function eme_get_event_contact( $event = null ) {
-    if ( ! is_null( $event ) && isset( $event['event_contactperson_id'] ) ) {
+    if ( $event !== null && isset( $event['event_contactperson_id'] ) ) {
         $contact_id = intval($event['event_contactperson_id']);
         if ( $contact_id < 1 && isset( $event['event_author'] ) && $event['event_author'] > 0 ) {
             $contact_id = $event['event_author'];
@@ -1111,20 +1111,24 @@ function eme_category_url( $category ) {
 }
 
 function eme_check_invite_url( $event_id ) {
-    if ( isset( $_REQUEST['eme_invite'] ) ) {
-        $invite_get = eme_sanitize_request( $_REQUEST['eme_invite'] );
-    } else {
+    if ( ! isset( $_REQUEST['eme_invite'] ) || ! is_string( $_REQUEST['eme_invite'] ) ) {
         return 0;
     }
-    if ( isset( $_REQUEST['eme_email'] ) ) {
-        $hash_string = eme_sanitize_email( $_REQUEST['eme_email'] );
-    } else {
+    $invite_get = eme_sanitize_request( $_REQUEST['eme_invite'] );
+    if ( ! isset( $_REQUEST['eme_email'] ) || ! is_string( $_REQUEST['eme_email'] ) ) {
         return 0;
     }
+    $hash_string = eme_sanitize_email( $_REQUEST['eme_email'] );
     if ( ! empty( $_REQUEST['eme_ln'] ) ) {
+        if ( ! is_string( $_REQUEST['eme_ln'] ) ) {
+            return 0;
+        }
         $hash_string .= eme_sanitize_request( $_REQUEST['eme_ln'] );
     }
     if ( ! empty( $_REQUEST['eme_fn'] ) ) {
+        if ( ! is_string( $_REQUEST['eme_fn'] ) ) {
+            return 0;
+        }
         $hash_string .= eme_sanitize_request( $_REQUEST['eme_fn'] );
     }
     $invite_check = wp_hash( $hash_string . '|' . $event_id, 'nonce' );
@@ -1248,16 +1252,14 @@ function eme_cpi_url( $person_id, $orig_email ) {
 }
 
 function eme_verify_member_checkurl() {
-    if ( isset( $_GET['member_id'] ) ) {
-        $member_id = intval( $_GET['member_id'] );
-    } else {
+    if ( ! isset( $_GET['member_id'] ) || ! is_string( $_GET['member_id'] ) ) {
         return 0;
     }
-    if ( isset( $_GET['eme_nonce'] ) ) {
-        $nonce_get = eme_sanitize_request( $_GET['eme_nonce'] );
-    } else {
+    $member_id = intval( $_GET['member_id'] );
+    if ( ! isset( $_GET['eme_nonce'] ) || ! is_string( $_GET['eme_nonce'] ) ) {
         return 0;
     }
+    $nonce_get = eme_sanitize_request( $_GET['eme_nonce'] );
     $nonce_check = wp_hash( $member_id, 'nonce' );
     if ( ! hash_equals( $nonce_check, $nonce_get ) ) {
         return 0;
@@ -2095,11 +2097,7 @@ function eme_is_email( $email, $extra_checks_required = 0 ) {
 }
 
 function eme_is_multi( $element ) {
-    if ( preg_match( '/\|\|/', $element ) ) {
-        return 1;
-    } else {
-        return 0;
-    }
+    return str_contains( (string) $element, '||' );
 }
 
 function eme_convert_multi2br( $multistring ) {
@@ -2290,7 +2288,8 @@ function eme_booking_from_form( $event ) {
         $booking['seat_ids'] = $seat_ids;
     } elseif ( ! eme_is_multi( $event['price'] ) ) {
         if ( isset( $_POST['bookings'][ $event_id ]['bookedSeats'] ) ) {
-            $bookedSeats = intval( $_POST['bookings'][ $event_id ]['bookedSeats'] );
+            // EME_RSVP_MAX_SEATS_TO_BOOK as a absolute and ridiculous max, we could use unsigned medium int max too, but come on ...
+            $bookedSeats = min( EME_RSVP_MAX_SEATS_TO_BOOK, max( 0, intval( $_POST['bookings'][ $event_id ]['bookedSeats'] ) ) );
         } else {
             $bookedSeats = 0;
         }
@@ -2305,13 +2304,15 @@ function eme_booking_from_form( $event ) {
         }
         if ( isset( $_POST['bookings'][ $event_id ] ) ) {
             foreach ( wp_unslash( $_POST['bookings'][ $event_id ] ) as $key => $value ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-                if ( preg_match( '/bookedSeats(\d+)/', eme_sanitize_request( $key ), $matches ) ) {
-                    $field_id                    = intval( $matches[1] ) - 1;
-                    $bookedSeats                += intval( $value );
-                    $bookedSeats_mp[ $field_id ] = intval( $value );
+                if ( preg_match( '/^bookedSeats(\d+)$/', (string) $key, $matches ) ) {
+                    $field_id = intval( $matches[1] ) - 1;
+                    if ( isset( $bookedSeats_mp[ $field_id ] ) ) {
+                        $bookedSeats_mp[ $field_id ] = min( EME_RSVP_MAX_SEATS_TO_BOOK, max( 0, intval( $value ) ) );
+                    }
                 }
             }
         }
+        $bookedSeats = array_sum( $bookedSeats_mp );
     }
     if ( isset( $_POST['bookings'][ $event_id ] ) ) {
         foreach ( wp_unslash( $_POST['bookings'][ $event_id ] ) as $key => $value ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
@@ -3283,7 +3284,7 @@ function eme_get_wpid_by_post() {
 
 // sanitize_text_field and sanitize_textarea_field strip html tags, be aware
 function eme_sanitize_request( $value ) {
-    if (is_null($value) || empty($value))
+    if ( empty( $value ) )
         return $value;
     if ( is_array( $value ) ) {
         return array_map( 'eme_sanitize_request', $value );
@@ -3348,7 +3349,7 @@ function eme_rss_cdata( $value ) {
 }
 
 function eme_esc_html( $value ) {
-    if ( is_null( $value ) || $value === '' ) {
+    if ( $value === null || $value === '' ) {
         return $value;
     }
     if ( is_array( $value ) ) {
@@ -3721,9 +3722,20 @@ function eme_delete_uploaded_files( $id, $type = 'bookings' ) {
     }
 }
 function eme_delete_uploaded_file( $file, $id, $type = 'bookings' ) {
-    $dir = EME_UPLOAD_DIR . '/' . $type . '/' . $id;
-    if ( is_dir( $dir ) ) {
-        wp_delete_file( "$dir/$file" );
+    if ( ! in_array( $type, [ 'bookings', 'people', 'members' ], true ) ||
+         ! is_string( $file ) || $file !== basename( $file ) ||
+         strpos( $file, '\\' ) !== false || $file === '.' || $file === '..' ||
+         ! filter_var( $id, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] ) ) {
+        return;
+    }
+    $root = realpath( EME_UPLOAD_DIR );
+    $dir = realpath( EME_UPLOAD_DIR . '/' . $type . '/' . $id );
+    if ( $root === false || $dir !== $root . DIRECTORY_SEPARATOR . $type . DIRECTORY_SEPARATOR . $id ) {
+        return;
+    }
+    $path = $dir . DIRECTORY_SEPARATOR . $file;
+    if ( is_file( $path ) && ! is_link( $path ) ) {
+        wp_delete_file( $path );
     }
 }
 
@@ -4565,7 +4577,7 @@ function eme_migrate_event_reminder_days_options() {
 }
 
 function eme_is_empty_string( $text ) {
-    if ( $text === '' || is_null( $text ) ) {
+    if ( $text === '' || $text === null ) {
         return true;
     } elseif ( is_array( $text ) ) {
         foreach ( $text as $item ) {
@@ -4783,7 +4795,12 @@ function eme_regenerate_extra_include_signatures() {
     $signatures = [];
     if ( file_exists( EME_EXTRA_INCLUDE_DIR ) && is_dir( EME_EXTRA_INCLUDE_DIR ) ) {
         foreach ( glob( EME_EXTRA_INCLUDE_DIR . '/eme_*.php' ) as $file ) {
-            $signatures[ basename( $file ) ] = hash_file( 'sha256', $file );
+            if ( is_file( $file ) && ! is_link( $file ) && is_readable( $file ) ) {
+                $hash = hash_file( 'sha256', $file );
+                if ( is_string( $hash ) ) {
+                    $signatures[ basename( $file ) ] = $hash;
+                }
+            }
         }
     }
     update_option( 'eme_extra_include_signatures', $signatures );

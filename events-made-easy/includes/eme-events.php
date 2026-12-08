@@ -2382,7 +2382,7 @@ function eme_replace_generic_placeholders( $format, $target = 'html' ) {
 
         if ( $found ) {
             // to be sure
-            if (is_null($replacement)) {
+            if ($replacement === null) {
                 $replacement = "";
             }
             if ( $need_escape ) {
@@ -3995,7 +3995,7 @@ function eme_replace_event_placeholders( $format, $event, $target = 'html', $lan
             }
             if ( $found ) {
                 // to be sure
-                if (is_null($replacement)) {
+                if ($replacement === null) {
                     $replacement = "";
                 }
                 $format         = substr_replace( $format, $replacement, $orig_result_needle, $orig_result_length );
@@ -4066,7 +4066,7 @@ function eme_replace_event_placeholders( $format, $event, $target = 'html', $lan
             }
             if ( $found ) {
                 // to be sure
-                if (is_null($replacement)) {
+                if ($replacement === null) {
                     $replacement = "";
                 }
                 if ( $need_escape ) {
@@ -4241,7 +4241,7 @@ function eme_replace_notes_placeholders( $format, $event = '', $target = 'html' 
             }
             if ( $found ) {
                 // to be sure
-                if (is_null($replacement)) {
+                if ($replacement === null) {
                     $replacement = "";
                 }
                 if ( $need_escape ) {
@@ -8832,8 +8832,8 @@ function eme_meta_box_div_event_payment_methods( $event, $is_new_event ) {
 ?>
                 </p>
                 <p id='span_skippaymentoptions'>
-                    <?php esc_html_e( 'Skip payment methods after booking', 'events-made-easy' ); ?><?php echo eme_help_button( 'eme-help-event-skip-payment', __( 'Skip payment methods after booking', 'events-made-easy' ) ); //phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- trusted HTML from eme_help_button() ?><br>
                     <input id="eme_prop_skippaymentoptions" name='eme_prop_skippaymentoptions' value='1' type='checkbox' <?php checked( $event['event_properties']['skippaymentoptions'] ); ?>>
+                    <label for="eme_prop_skippaymentoptions"><?php esc_html_e( 'Skip payment methods after booking', 'events-made-easy' ); ?></label><?php echo eme_help_button( 'eme-help-event-skip-payment', __( 'Skip payment methods after booking', 'events-made-easy' ) ); //phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- trusted HTML from eme_help_button() ?>
                 </p>
 <?php
     eme_help(

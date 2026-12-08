@@ -6,7 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // we define all db-constants here, this also means the uninstall can include this file and use it
 // and doesn't need to include the main file
-define( 'EME_DB_VERSION', 449 ); // increase this if the db schema changes or the options change
+define( 'EME_DB_VERSION', 451 ); // increase this if the db schema changes or the options change
 define( 'EME_EVENTS_TBNAME', 'eme_events' );
 define( 'EME_RECURRENCE_TBNAME', 'eme_recurrence' );
 define( 'EME_LOCATIONS_TBNAME', 'eme_locations' );
@@ -628,12 +628,12 @@ function eme_create_recurrence_table( $charset, $collate, $db_version, $db_prefi
 			$wpdb->query( "ALTER TABLE $table_name MODIFY recurrence_end_date date DEFAULT NULL;" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is a safe variable
             $wpdb->update( $table_name, [ 'recurrence_end_date' => null ], [ 'recurrence_end_date' => '' ], [ '%s' ], [ '%s' ]); // null is converted to SQL NULL, format ignored
 		}
-		if ( $db_version < 417 ) {
-            eme_paypal_webhook();
-        }
 		if ( $db_version < 439 ) {
 			$wpdb->query( "ALTER TABLE $table_name MODIFY recurrence_id int unsigned NOT NULL AUTO_INCREMENT, MODIFY holidays_id int unsigned DEFAULT 0;" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is a safe variable
 		}
+		if ( $db_version < 451 ) {
+            eme_paypal_webhook();
+        }
 	}
 }
 
@@ -1812,6 +1812,7 @@ function eme_create_members_table( $charset, $collate, $db_version, $db_prefix )
 // monthly membership statistics (period = YYYY-MM), kept apart from the members
 // so removing members (GDPR) doesn't change the figures of past months
 function eme_create_member_stats_table( $charset, $collate, $db_version, $db_prefix ) {
+	global $wpdb;
 	$table_name = $db_prefix . EME_MEMBER_STATS_TBNAME;
 
 	if ( ! eme_table_exists( $table_name ) ) {
@@ -1821,10 +1822,14 @@ function eme_create_member_stats_table( $charset, $collate, $db_version, $db_pre
          new_nbr int unsigned DEFAULT 0,
          expired_nbr int unsigned DEFAULT 0,
          renewed_nbr int unsigned DEFAULT 0,
+         reactivated_nbr int unsigned DEFAULT 0,
          total_nbr int unsigned DEFAULT 0,
          PRIMARY KEY  (membership_id, period)
          ) $charset $collate;";
 		maybe_create_table( $table_name, $sql );
+	} elseif ( $db_version < 450 ) {
+		// do not re-run the baseline: the stored months are snapshots and cannot be recalculated
+		maybe_add_column( $table_name, 'reactivated_nbr', "ALTER TABLE $table_name ADD reactivated_nbr int unsigned DEFAULT 0 AFTER renewed_nbr;" );
 	}
 }
 

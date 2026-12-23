@@ -203,7 +203,11 @@ function eme_event_payment_form( $payment, $resultcode = 0, $standalone = 0 ) {
     }
 
     if ( $resultcode > 0 ) {
-        $ret_string .= "<div class='eme-message-error eme-rsvp-message-error'>" . __( 'Payment failed for your booking for #_EVENTNAME, please try again.', 'events-made-easy' ) . '</div>';
+        if ( $resultcode > 1 ) {
+            $ret_string .= "<div class='eme-message-error eme-rsvp-message-error'>" . esc_html( eme_payment_fail_message( $resultcode ) ) . '</div>';
+        } else {
+            $ret_string .= "<div class='eme-message-error eme-rsvp-message-error'>" . __( 'Payment failed for your booking for #_EVENTNAME, please try again.', 'events-made-easy' ) . '</div>';
+        }
     }
 
     // if not "submit immediately" or standalone: we show the header
@@ -293,7 +297,11 @@ function eme_event_payment_form( $payment, $resultcode = 0, $standalone = 0 ) {
 
 function eme_member_payment_form( $payment, $resultcode = 0, $standalone = 0 ) {
     if ( $resultcode > 0 ) {
-        $ret_string = "<div class='eme-message-error eme-rsvp-message-error'>" . __( 'Payment failed for your membership for #_MEMBERSHIPNAME, please try again.', 'events-made-easy' ) . '</div>';
+        if ( $resultcode > 1 ) {
+            $ret_string = "<div class='eme-message-error eme-rsvp-message-error'>" . esc_html( eme_payment_fail_message( $resultcode ) ) . '</div>';
+        } else {
+            $ret_string = "<div class='eme-message-error eme-rsvp-message-error'>" . __( 'Payment failed for your membership for #_MEMBERSHIPNAME, please try again.', 'events-made-easy' ) . '</div>';
+        }
     } else {
         $ret_string = '';
     }
@@ -437,7 +445,11 @@ function eme_member_payment_form( $payment, $resultcode = 0, $standalone = 0 ) {
 
 function eme_fs_event_payment_form( $payment, $resultcode = 0, $standalone = 0 ) {
     if ( $resultcode > 0 ) {
-        $ret_string = "<div class='eme-message-error eme-rsvp-message-error'>" . __( 'Payment failed for your membership for #_MEMBERSHIPNAME, please try again.', 'events-made-easy' ) . '</div>';
+        if ( $resultcode > 1 ) {
+            $ret_string = "<div class='eme-message-error eme-rsvp-message-error'>" . esc_html( eme_payment_fail_message( $resultcode ) ) . '</div>';
+        } else {
+            $ret_string = "<div class='eme-message-error eme-rsvp-message-error'>" . __( 'Payment failed for your membership for #_MEMBERSHIPNAME, please try again.', 'events-made-easy' ) . '</div>';
+        }
     } else {
         $ret_string = '';
     }
@@ -759,6 +771,63 @@ function eme_payment_charge_guard( $payment, $gateway ) {
     exit;
 }
 
+function eme_payment_fail_message( $resultcode ) {
+    $resultcode = intval( $resultcode );
+    if ( $resultcode == 2 ) {
+        return __( 'The payment provider is temporarily unavailable. Please try again later or contact the site owner.', 'events-made-easy' );
+    }
+    if ( $resultcode == 3 ) {
+        return __( 'The payment request is invalid or has expired. Please start again.', 'events-made-easy' );
+    }
+    if ( $resultcode == 4 ) {
+        return __( 'The payment link is no longer valid. Please start again.', 'events-made-easy' );
+    }
+    return __( 'Payment failed, please try again.', 'events-made-easy' );
+}
+
+function eme_payment_maybe_notify_error( $gateway, $resultcode, $log_message ) {
+    $resultcode = intval( $resultcode );
+    if ( ! in_array( $resultcode, [ 1, 2 ], true ) || eme_is_empty_string( $log_message ) ) {
+        return;
+    }
+    // default interval: once every hour
+    $interval = intval( apply_filters( 'eme_payment_error_mail_interval', 60 * MINUTE_IN_SECONDS ) );
+    if ( $interval < 1 || get_transient( 'eme_payment_error_mail' ) ) {
+        return;
+    }
+    $to = apply_filters( 'eme_payment_error_mail_recipient', get_option( 'admin_email' ) );
+    if ( ! eme_is_email( $to ) ) {
+        return;
+    }
+    set_transient( 'eme_payment_error_mail', time(), $interval );
+    // translators: %s is the payment gateway name
+    $subject = sprintf( __( 'EME payment error: %s', 'events-made-easy' ), $gateway );
+    $body    = sprintf(
+        /* translators: 1: site URL, 2: payment gateway name, 3: error result code, 4: error text message, 5: notification interval in minutes */
+        __( "A payment error occurred on %1\$s.\n\nGateway: %2\$s\nResult code: %3\$d\nError: %4\$s\n\nSimilar errors are logged on the server; further notification emails are limited to one every %5\$d minutes.", 'events-made-easy' ),
+        home_url(),
+        $gateway,
+        $resultcode,
+        $log_message,
+        max( 1, intval( ceil( $interval / MINUTE_IN_SECONDS ) ) )
+    );
+    eme_send_mail( $subject, esc_html( $body ), $to );
+}
+
+function eme_payment_charge_abort( $payment, $gateway, $resultcode = 1, $log_message = '' ) {
+    if ( ! eme_is_empty_string( $log_message ) ) {
+        error_log( "EME $gateway: $log_message" );
+        eme_payment_maybe_notify_error( $gateway, $resultcode, $log_message );
+    }
+    if ( empty( $payment ) ) {
+        $url = add_query_arg( 'eme_pmt_err', intval( $resultcode ), eme_get_events_page() );
+        wp_safe_redirect( $url );
+        exit;
+    }
+    wp_safe_redirect( eme_payment_return_url( $payment, intval( $resultcode ) ) );
+    exit;
+}
+
 function eme_payment_form_webmoney( $item_name, $payment, $baseprice, $cur, $multi_booking = 0 ) {
     $gateway            = 'webmoney';
     $eme_webmoney_purse = get_option( 'eme_webmoney_purse' );
@@ -885,26 +954,100 @@ function eme_payment_form_opayo( $item_name, $payment, $baseprice, $cur, $multi_
     return $form_html;
 }
 
-function eme_payment_form_braintree( $item_name, $payment, $baseprice, $cur, $multi_booking = 0 ) {
-    $gateway                   = 'braintree';
-    $eme_braintree_private_key = get_option( 'eme_braintree_private_key' );
-    $eme_braintree_public_key  = get_option( 'eme_braintree_public_key' );
-    $eme_braintree_merchant_id = get_option( 'eme_braintree_merchant_id' );
-    $eme_braintree_env         = get_option( 'eme_braintree_env' );
-    if ( empty($eme_braintree_public_key) || empty($eme_braintree_private_key) || empty($eme_braintree_merchant_id) ) {
-        return;
+// javascript for the Braintree Hosted Fields checkout
+function eme_braintree_hostedfields_js( $clientToken, $selected_fields ) {
+    $fields = [];
+    foreach ( $selected_fields as $field ) {
+        $fields[ $field ] = [ 'container' => '#eme-bt-' . $field ];
     }
-
-    require_once EME_PLUGIN_DIR . 'payment_gateways/braintree/vendor/autoload.php';
-    $braintree_gateway = new Braintree\Gateway(
+    if ( isset( $fields['cvv'] ) ) {
+        $fields['cvv']['placeholder'] = '123';
+    }
+    if ( isset( $fields['expirationDate'] ) ) {
+        $fields['expirationDate']['placeholder'] = 'MM/YY';
+    }
+    if ( isset( $fields['number'] ) ) {
+        $fields['number']['placeholder'] = '4111 1111 1111 1111';
+    }
+    $js = <<<'JS'
+<script type="text/javascript">
+(function () {
+    function load(name, callback) {
+        var s = document.createElement("script");
+        s.src = "https://js.braintreegateway.com/web/__VERSION__/js/" + name + ".min.js";
+        s.onload = callback;
+        s.onerror = function () { console.error("Failed to load Braintree " + name); };
+        document.head.appendChild(s);
+    }
+    load("client", function () {
+        load("hosted-fields", function () {
+            braintree.client.create({ authorization: __TOKEN__ }, function (clientErr, client) {
+                if (clientErr) { console.error(clientErr); return; }
+                braintree.hostedFields.create({
+                    client: client,
+                    styles: {
+                        'input': { 'font-size': '1rem' },
+                        'input.invalid': { 'color': 'red' },
+                        'input.valid': { 'color': 'green' }
+                    },
+                    fields: __FIELDS__
+                }, function (hfErr, hostedFields) {
+                    if (hfErr) { console.error(hfErr); return; }
+                    var button = document.getElementById("braintree_submit_button");
+                    var message = document.getElementById("eme-bt-error");
+                    button.disabled = false;
+                    button.addEventListener("click", function (event) {
+                        event.preventDefault();
+                        button.disabled = true;
+                        message.textContent = "";
+                        hostedFields.tokenize(function (tokenizeErr, payload) {
+                            if (tokenizeErr) {
+                                console.error(tokenizeErr);
+                                message.textContent = __ERROR__;
+                                button.disabled = false;
+                                return;
+                            }
+                            document.getElementById("braintree_nonce").value = payload.nonce;
+                            document.getElementById("eme_braintree_form").submit();
+                        });
+                    });
+                });
+            });
+        });
+    });
+})();
+</script>
+JS;
+    return strtr(
+        $js,
         [
-            'environment' => $eme_braintree_env,
-            'merchantId'  => $eme_braintree_merchant_id,
-            'publicKey'   => $eme_braintree_public_key,
-            'privateKey'  => $eme_braintree_private_key,
+            '__VERSION__' => EME_BRAINTREE_JS_VERSION,
+            '__TOKEN__'   => wp_json_encode( $clientToken ),
+            '__FIELDS__'  => wp_json_encode( $fields ),
+            '__ERROR__'   => wp_json_encode( __( 'Please check your card details and try again.', 'events-made-easy' ) ),
         ]
     );
-    $clientToken       = $braintree_gateway->clientToken()->generate();
+}
+
+function eme_payment_form_braintree( $item_name, $payment, $baseprice, $cur, $multi_booking = 0 ) {
+    $gateway                   = 'braintree';
+    require_once EME_PLUGIN_DIR . 'payment_gateways/braintree/braintree-api.php';
+    $braintree_cfg = eme_braintree_config();
+    if ( ! $braintree_cfg ) {
+        return '';
+    }
+    try {
+        // note: the root element of this request is 'client_token' (underscore), not dash-case like the others
+        $token_result = eme_braintree_request( 'POST', '/client_token', $braintree_cfg, 'client_token', [ 'version' => 2 ] );
+    } catch ( Exception $e ) {
+        error_log( 'EME braintree client token error: ' . $e->getMessage() );
+        return '';
+    }
+    $clientToken = $token_result['client_token']['value'] ?? '';
+    if ( empty( $clientToken ) ) {
+        error_log( 'EME braintree client token error: ' . eme_braintree_error_message( $token_result ) );
+        return '';
+    }
 
     $price            = eme_payment_gateway_total( $baseprice, $cur, $gateway );
     $events_page_link = eme_get_events_page();
@@ -921,9 +1064,18 @@ function eme_payment_form_braintree( $item_name, $payment, $baseprice, $cur, $mu
     $button_below   = get_option( 'eme_' . $gateway . '_button_below' );
     $button_img_url = get_option( 'eme_' . $gateway . '_button_img_url' );
 
+    // the containers for the Hosted Fields (they need a height)
+    $bt_labels          = eme_braintree_hostedfields_available();
+    $bt_selected_fields = eme_braintree_hostedfields_selected();
+    $bt_fields          = "";
+    foreach ( $bt_selected_fields as $bt_field ) {
+        $bt_fields .= "<label for='eme-bt-$bt_field'>" . esc_html( $bt_labels[ $bt_field ] ) . "</label><div id='eme-bt-$bt_field' class='eme-bt-field'></div>";
+    }
+    $bt_fields .= "<div id='eme-bt-error' role='alert' style='color:#d63638'></div>";
+
     $form_html  = $button_above;
     $form_html .= "<form action='' method='post' name='eme_{$gateway}_form' id='eme_{$gateway}_form'>
-        <div id='braintree-payment-form-div'></div>
+        $bt_fields
         <input type='hidden' name='payment_id' value='$payment_id'>
         <input type='hidden' name='eme_eventAction' value='{$gateway}_charge'>
         <input type='hidden' name='eme_multibooking' value='$multi_booking'>
@@ -934,81 +1086,14 @@ function eme_payment_form_braintree( $item_name, $payment, $baseprice, $cur, $mu
     $form_html .= wp_nonce_field( "eme_braintree_{$payment_id}_{$price}_{$cur}", "eme_{$gateway}_nonce", false, false );
 
     if ( ! empty( $button_img_url ) ) {
-        $form_html .= "<input type='image' alt='$button_label' title='$button_label' src='$button_img_url' class='button-primary eme_submit_button'><br>";
+        $form_html .= "<input type='image' alt='$button_label' title='$button_label' src='$button_img_url' id='braintree_submit_button' class='button-primary eme_submit_button' disabled><br>";
     } else {
-        $form_html .= "<input type='button' value='$button_label' id='braintree_submit_button' class='button-primary eme_submit_button'><br>";
+        $form_html .= "<input type='button' value='$button_label' id='braintree_submit_button' class='button-primary eme_submit_button' disabled><br>";
     }
     // wp_add_inline_script is not working for ajax executed code
-    $form_html .= '</form>
-    <script type="text/javascript">
-            // Load Braintree Drop-in SDK dynamically
-            const script = document.createElement("script");
-            script.src = "https://js.braintreegateway.com/web/dropin/1.33.0/js/dropin.min.js";
-            script.async = true;
-            script.onload = function () {
-                const clientToken = "' . eme_esc_html($clientToken) . '";
-                const container = document.getElementById("braintree-payment-form-div");
- 
-                if (!container) {
-                    console.error("Braintree container #braintree-payment-form-div not found");
-                    return;
-                }
- 
-                braintree.dropin.create({
-                    authorization: clientToken,
-                    container: container
-                }, function (createErr, instance) {
-                    if (createErr) {
-                        console.error("Braintree create error:", createErr);
-                        return;
-                    }
- 
-                    const submitButton = document.getElementById("braintree_submit_button");
-                    if (!submitButton) {
-                        console.error("Submit button #braintree_submit_button not found");
-                        return;
-                    }
- 
-                    submitButton.addEventListener("click", function (event) {
-                        event.preventDefault(); // Prevent accidental form submission
- 
-                        instance.requestPaymentMethod(function (err, payload) {
-                            if (err) {
-                                console.error("Request payment method error:", err);
-                                return;
-                            }
- 
-                            // Insert nonce and submit form
-                            const nonceInput = document.getElementById("braintree_nonce");
-                            if (nonceInput) {
-                                nonceInput.value = payload.nonce;
-                            }
- 
-                            const form = document.getElementById("eme_braintree_form");
-                            if (form) {
-                                form.submit();
-                            } else {
-                                console.error("Form #eme_braintree_form not found");
-                            }
-                        });
-                    });
-                });
-            };
-            script.onerror = function () {
-                console.error("Failed to load Braintree Drop-in SDK");
-            };
-            document.head.appendChild(script);
-    </script>';
+    $form_html .= '</form>' . eme_braintree_hostedfields_js( $clientToken, $bt_selected_fields );
     $form_html .= $button_below;
     return $form_html;
-}
-
-function eme_sumup_client() {
-    if ( PHP_VERSION_ID < 80200 ) {
-        throw new \RuntimeException( 'The SumUp SDK requires PHP 8.2 or higher' );
-    }
-    require_once EME_PLUGIN_DIR . 'payment_gateways/sumup/vendor/autoload.php';
-    return new \SumUp\SumUp( get_option( 'eme_sumup_api_key' ) );
 }
 
 function eme_payment_form_sumup( $item_name, $payment, $baseprice, $cur, $multi_booking = 0 ) {
@@ -1026,8 +1111,7 @@ function eme_payment_form_sumup( $item_name, $payment, $baseprice, $cur, $multi_
     $notification_link = add_query_arg( [ 'eme_eventAction' => "{$gateway}_notification" ], $events_page_link );
 
     $description = eme_get_payment_desc( $item_name, $payment, $gateway, $multi_booking );
-
-    $description = esc_html( $description );
+    $description = wp_strip_all_tags( $description );
 
     $button_above = get_option( 'eme_' . $gateway . '_button_above' );
     $button_label = get_option( 'eme_' . $gateway . '_button_label' );
@@ -1039,20 +1123,20 @@ function eme_payment_form_sumup( $item_name, $payment, $baseprice, $cur, $multi_
     $button_below   = get_option( 'eme_' . $gateway . '_button_below' );
     $button_img_url = get_option( 'eme_' . $gateway . '_button_img_url' );
 
+    require_once EME_PLUGIN_DIR . 'payment_gateways/sumup/sumup-api.php';
     try {
-        $checkoutService = eme_sumup_client()->checkouts();
         // first check if checkout doesn't exist already
-        $params                    = new \SumUp\Services\CheckoutsListParams();
-        $params->checkoutReference = (string) $payment['id'];
-        $existing                  = $checkoutService->list( $params );
-        if ( ! empty( $existing ) ) {
+        $existing = eme_sumup_request( 'GET', 'v0.1/checkouts', [ 'checkout_reference' => (string) $payment['id'] ], $eme_sumup_api_key );
+        if ( is_array( $existing ) && ! empty( $existing[0] ) ) {
             $checkout = $existing[0];
-            if ( $checkout->status == 'PAID' ) {
+            if ( ( $checkout->status ?? '' ) === 'PAID' ) {
                 $message = get_option( 'eme_payment_booking_already_paid_format' );
                 return "<div class='eme-already-paid'>" . $message . '</div>';
             }
         } else {
-            $checkout = $checkoutService->create(
+            $checkout = eme_sumup_request(
+                'POST',
+                'v0.1/checkouts',
                 [
                     'checkout_reference' => (string) $payment['id'],
                     'amount'             => (float) $price,
@@ -1061,14 +1145,16 @@ function eme_payment_form_sumup( $item_name, $payment, $baseprice, $cur, $multi_
                     'description'        => $description,
                     'return_url'         => $notification_link,
                     'redirect_url'       => $return_link,
-                ]
+                ],
+                $eme_sumup_api_key
             );
         }
-        $checkoutId = $checkout->id;
+        $checkoutId = $checkout->id ?? '';
+        if ( empty( $checkoutId ) ) {
+            error_log( 'EME SumUp API error: no checkout id in response' );
+            return "<div class='eme-message-error eme-rsvp-message-error'>" . esc_html__( 'The SumUp payment could not be initialized.', 'events-made-easy' ) . '</div>';
+        }
         //  pass the $checkoutId to the front-end to be processed
-    } catch ( \SumUp\Exception\ApiException $e ) {
-        error_log( 'EME SumUp API error: ' . $e->getMessage() );
-        return "<div class='eme-message-error eme-rsvp-message-error'>" . esc_html__( 'The SumUp payment could not be initialized.', 'events-made-easy' ) . '</div>';
     } catch ( \Throwable $e ) {
         error_log( 'EME SumUp API error: ' . $e->getMessage() );
         return "<div class='eme-message-error eme-rsvp-message-error'>" . esc_html__( 'The SumUp payment could not be initialized.', 'events-made-easy' ) . '</div>';
@@ -1409,36 +1495,16 @@ function eme_payment_form_legacypaypal( $item_name, $payment, $baseprice, $cur, 
 
 function eme_payment_form_mercadopago( $item_name, $payment, $baseprice, $cur, $multi_booking = 0 ) {
     $gateway = 'mercadopago';
-    if ( get_option( 'eme_mercadopago_demo' ) == 1 ) {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_sandbox_token' );
-    } else {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_live_token' );
-    }
-    if ( ! $eme_mercadopago_access_token ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/mercadopago-api.php';
+    if ( ! eme_mercadopago_access_token() ) {
         return;
     }
-    $payment_id        = $payment['id'];
-    $events_page_link  = eme_get_events_page();
-    $success_link      = eme_payment_return_url( $payment, 0 );
-    $notification_link = add_query_arg( [ 'eme_eventAction' => "{$gateway}_notification" ], $events_page_link );
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/vendor/autoload.php';
-    MercadoPago\SDK::setAccessToken( $eme_mercadopago_access_token );
-
+    $payment_id  = $payment['id'];
     $description = eme_get_payment_desc( $item_name, $payment, $gateway, $multi_booking );
-
-    // gateway doesn't like the single quotes
-    $description = str_replace( "'", '', $description );
-    $item_name = esc_attr( get_option( 'blog_name' ) );
-    if ( empty( $item_name ) ) {
-        $item_name = $description;
-    }
-
     $description = esc_html( $description );
-    $item_name   = esc_html( $item_name );
 
-    $price            = eme_payment_gateway_total( $baseprice, $cur, $gateway );
-    $quantity         = 1;
+    $price = eme_payment_gateway_total( $baseprice, $cur, $gateway );
 
     $button_above = get_option( 'eme_' . $gateway . '_button_above' );
     $button_label = get_option( 'eme_' . $gateway . '_button_label' );
@@ -1448,47 +1514,22 @@ function eme_payment_form_mercadopago( $item_name, $payment, $baseprice, $cur, $
     $button_label   = htmlentities( $button_label );
     $button_below   = get_option( 'eme_' . $gateway . '_button_below' );
     $button_img_url = get_option( 'eme_' . $gateway . '_button_img_url' );
+
+    $form_html  = $button_above;
+    $form_html .= "<form action='' method='post' name='eme_{$gateway}_form' id='eme_{$gateway}_form'>
+   <input type='hidden' name='payment_id' value='$payment_id'>
+   <input type='hidden' name='eme_eventAction' value='{$gateway}_charge'>
+   <input type='hidden' name='description' value='$description'>
+   <input type='hidden' name='price' value='$price'>
+   <input type='hidden' name='cur' value='$cur'>
+   ";
     if ( ! empty( $button_img_url ) ) {
-        $data_logo = "data-logo='$button_img_url'";
+        $form_html .= "<input type='image' src='$button_img_url' alt='$button_label' title='$button_label' class='button-primary eme_submit_button'><br>";
     } else {
-        $data_logo = '';
+        $form_html .= "<input type='submit' value='$button_label' class='button-primary eme_submit_button'><br>";
     }
-
-    $locale_code             = determine_locale();
-    $locale_code             = str_replace( '_', '-', $locale_code );
-    $button_price            = eme_localized_price( $price, $cur );
-    // translators: %s is the localized payment amount
-    $button_text_inside_form = esc_html( sprintf( __( 'Pay %s', 'events-made-easy' ), $button_price ) );
-    $form_html               = $button_above;
-
-    // Create a preference object
-    $preference = new MercadoPago\Preference();
-
-    // Create a preference item
-    $item              = new MercadoPago\Item();
-    $item->title       = $item_name;
-    $item->description = $description;
-    $item->quantity    = 1;
-    $item->currency_id = $cur;
-    $item->unit_price  = $price;
-    $preference->items = [ $item ];
-
-    $preference->external_reference = $payment_id;
-    $preference->notification_url   = $notification_link;
-    $preference->binary_mode        = true;
-    $res                            = $preference->save();
-
-    if ( ! $res ) {
-        $form_html .= '<br>' . __( 'Mercado Pago API returned an error: ', 'events-made-easy' ) . esc_html( $preference->Error() );
-    } else {
-        // phpcs:disable WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Mercado Pago payment SDK, must be loaded inline for payment form
-        $form_html .= "<form action='' method='post' name='eme_{$gateway}_form' id='eme_{$gateway}_form'>
-           <script src='https://www.mercadopago.com.ar/integrations/v1/web-payment-checkout.js' data-preference-id='" . $preference->id . "' data-button-label='$button_label'></script>
-           <input type='hidden' name='eme_eventAction' value='{$gateway}_charge'>
-           ";
-        // phpcs:enable WordPress.WP.EnqueuedResources.NonEnqueuedScript
-        $form_html .= '</form>';
-    }
+    $form_html .= wp_nonce_field( "eme_{$gateway}_{$payment_id}_{$price}_{$cur}", "eme_{$gateway}_nonce", false, false );
+    $form_html .= '</form>';
     $form_html .= $button_below;
     return $form_html;
 }
@@ -1546,59 +1587,70 @@ function eme_payment_form_fondy( $item_name, $payment, $baseprice, $cur, $multi_
 // The eme_complete_transaction_* functions return 'paid', 'pending' (money on its way, final result
 // arrives via the gateway notification) or 'failed'
 function eme_complete_transaction_instamojo( $payment ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/instamojo/instamojo-api.php';
     $gateway              = 'instamojo';
     $instamojo_key        = get_option( 'eme_instamojo_key' );
     $instamojo_auth_token = get_option( 'eme_instamojo_auth_token' );
-    require_once EME_PLUGIN_DIR . 'payment_gateways/instamojo/vendor/autoload.php';
-    $mode = get_option( 'eme_instamojo_env' );
-    if ( preg_match( '/sandbox/', $mode ) ) {
-        $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token, 'https://test.instamojo.com/api/1.1/' );
-    } else {
-        $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token );
+    $mode                 = get_option( 'eme_instamojo_env' );
+    if ( empty( $instamojo_key ) || empty( $instamojo_auth_token ) ) {
+        return 'failed';
     }
 
-    $instamojo_requestid = eme_sanitize_request( $_GET['payment_request_id'] );
-    $instamojo_paymentid = eme_sanitize_request( $_GET['payment_id'] );
+    $instamojo_requestid = isset( $_GET['payment_request_id'] ) && is_string( $_GET['payment_request_id'] ) ? eme_sanitize_request( $_GET['payment_request_id'] ) : '';
+    $instamojo_paymentid = isset( $_GET['payment_id'] ) && is_string( $_GET['payment_id'] ) ? eme_sanitize_request( $_GET['payment_id'] ) : '';
+    if ( empty( $instamojo_requestid ) || empty( $instamojo_paymentid ) ) {
+        return 'failed';
+    }
     // small sanity check
-    $payment_requestid = $payment['pg_pid'];
-    if ( $instamojo_requestid != $payment_requestid ) {
+    if ( (string) $instamojo_requestid !== (string) $payment['pg_pid'] ) {
         return 'failed';
     }
     // now check the state
     try {
-        $response = $api->paymentRequestPaymentStatus( $instamojo_requestid, $instamojo_paymentid );
-        if ( $response['payment']['status'] == 'Credit' ) {
-            $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), eme_payment_currency( $payment ), $gateway );
-            $amount_paid = floatval( $response['payment']['amount'] );
+        $response          = eme_instamojo_request( 'GET', 'payment-requests/' . rawurlencode( $instamojo_requestid ) . '/' . rawurlencode( $instamojo_paymentid ) . '/', [], $instamojo_key, $instamojo_auth_token, $mode );
+        $payment_request   = $response->payment_request ?? null;
+        $instamojo_payment = $payment_request->payment ?? ( $response->payment ?? null );
+        if ( is_object( $instamojo_payment ) && ( $instamojo_payment->status ?? '' ) === 'Credit' ) {
+            $expected_cur   = eme_payment_currency( $payment );
+            $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
+            if ( ! empty( $instamojo_payment->currency ) && ! eme_payment_currency_matches( $instamojo_payment->currency, $expected_cur ) ) {
+                error_log( 'EME complete_transaction_instamojo currency mismatch' );
+                return 'failed';
+            }
+            $amount_paid = floatval( $instamojo_payment->amount ?? 0 );
             if ( ! eme_payment_amount_is_sufficient( $amount_paid, $expected_price ) ) {
                 error_log( "EME instamojo completion price mismatch for payment {$payment['id']}: paid $amount_paid, expected $expected_price" );
                 return 'failed';
             }
-            if ( ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $instamojo_requestid ) ) {
+            $paid_payment_id = $instamojo_payment->payment_id ?? ( $instamojo_payment->id ?? $instamojo_paymentid );
+            if ( ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $paid_payment_id ) ) {
                 return 'failed';
             }
             return 'paid';
         }
-    } catch ( Exception $e ) {
+    } catch ( \Throwable $e ) {
+        error_log( 'EME Instamojo completion error: ' . $e->getMessage() );
         return 'failed';
     }
     return 'failed';
 }
 
 function eme_complete_transaction_sumup( $payment ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/sumup/sumup-api.php';
     $gateway = 'sumup';
-    if ( empty( get_option( 'eme_sumup_api_key' ) ) ) {
+    $api_key = get_option( 'eme_sumup_api_key' );
+    if ( empty( $api_key ) ) {
         return 'failed';
     }
 
     $checkout_id = $payment['pg_pid'];
     try {
-        $checkout = eme_sumup_client()->checkouts()->get( $checkout_id );
+        $checkout = eme_sumup_request( 'GET', 'v0.1/checkouts/' . rawurlencode( $checkout_id ), [], $api_key );
     } catch ( \Throwable $e ) {
         error_log( 'EME SumUp completion error: ' . $e->getMessage() );
         return 'failed';
     }
-    if ( $checkout->status == 'PAID' ) {
+    if ( ( $checkout->status ?? '' ) === 'PAID' ) {
             $expected_cur = eme_payment_currency( $payment );
             $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
             if ( ! eme_payment_currency_matches( $checkout->currency ?? null, $expected_cur ) ) {
@@ -1618,20 +1670,88 @@ function eme_complete_transaction_sumup( $payment ) {
     return 'failed';
 }
 
+function eme_complete_transaction_mercadopago( $payment ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/mercadopago-api.php';
+    $gateway      = 'mercadopago';
+    $access_token = eme_mercadopago_access_token();
+    if ( empty( $access_token ) ) {
+        return 'failed';
+    }
+
+    try {
+        $search = eme_mercadopago_request(
+            'GET',
+            'v1/payments/search',
+            [
+                'external_reference' => (string) $payment['id'],
+                'limit'              => 100,
+            ],
+            $access_token
+        );
+    } catch ( \Throwable $e ) {
+        error_log( 'EME MercadoPago completion error: ' . $e->getMessage() );
+        return 'failed';
+    }
+
+    $paid_amount           = 0;
+    $mercadopago_paymentid = '';
+    $pending               = false;
+    $currency_ok           = true;
+    $expected_cur          = eme_payment_currency( $payment );
+    $expected_price        = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
+    foreach ( ( $search->results ?? [] ) as $mercadopago_payment ) {
+        if ( (string) ( $mercadopago_payment->external_reference ?? '' ) !== (string) $payment['id'] ) {
+            continue;
+        }
+        $status = $mercadopago_payment->status ?? '';
+        if ( $status === 'approved' ) {
+            if ( ! eme_payment_currency_matches( $mercadopago_payment->currency_id ?? null, $expected_cur ) ) {
+                $currency_ok = false;
+                break;
+            }
+            $paid_amount          += floatval( $mercadopago_payment->transaction_amount ?? 0 );
+            $mercadopago_paymentid = $mercadopago_payment->id ?? '';
+        } elseif ( in_array( $status, [ 'pending', 'in_process', 'authorized' ], true ) ) {
+            $pending = true;
+        }
+    }
+    if ( ! $currency_ok ) {
+        error_log( 'EME complete_transaction_mercadopago currency mismatch' );
+        return 'failed';
+    }
+    if ( $paid_amount > 0 ) {
+        if ( ! eme_payment_amount_is_sufficient( $paid_amount, $expected_price ) ) {
+            error_log( "EME mercadopago completion price mismatch for payment {$payment['id']}: paid $paid_amount, expected $expected_price" );
+            return 'failed';
+        }
+        if ( empty( $mercadopago_paymentid ) || ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $mercadopago_paymentid ) ) {
+            return 'failed';
+        }
+        return 'paid';
+    }
+    if ( $pending ) {
+        return 'pending';
+    }
+    return 'failed';
+}
+
 function eme_complete_transaction_stripe( $payment ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/stripe-api.php';
     $gateway = 'stripe';
-    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/vendor/autoload.php';
     $eme_stripe_private_key = get_option( 'eme_stripe_private_key' );
-    \Stripe\Stripe::setApiKey( "$eme_stripe_private_key" );
 
     $stripe_sessionid = $payment['pg_pid'];
-    $stripe_session   = \Stripe\Checkout\Session::retrieve( $stripe_sessionid );
+    try {
+        $stripe_session = eme_stripe_request( 'GET', 'checkout/sessions/' . rawurlencode( $stripe_sessionid ), [], $eme_stripe_private_key );
+    } catch ( Exception $e ) {
+        return 'failed';
+    }
     // we don't trust the payment given, we use the one in the session from stripe
     $payment_id   = $stripe_session->client_reference_id;
     $stripe_pi_id = $stripe_session->payment_intent;
-    if ( $payment_id == $payment['id'] ) {
+    if ( $payment_id == $payment['id'] && ! empty( $stripe_pi_id ) ) {
         try {
-            $stripe_pi = \Stripe\PaymentIntent::retrieve( $stripe_pi_id );
+            $stripe_pi = eme_stripe_request( 'GET', 'payment_intents/' . rawurlencode( $stripe_pi_id ), [], $eme_stripe_private_key );
         } catch ( Exception $e ) {
             return 'failed';
         }
@@ -1828,19 +1948,17 @@ function eme_complete_transaction_fondy( $payment ) {
         return 'failed';
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/vendor/autoload.php';
-    \Cloudipsp\Configuration::setMerchantId( $eme_fondy_merchant_id );
-    \Cloudipsp\Configuration::setSecretKey( $eme_fondy_secret_key );
+    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/fondy-api.php';
 
     $order_id = "ep-{$payment['id']}";
-    $data     = [
-        'order_id' => $order_id,
-    ];
+    try {
+        $order = eme_fondy_request( 'status/order_id/', [ 'order_id' => $order_id ], $eme_fondy_merchant_id, $eme_fondy_secret_key );
+    } catch ( Exception $e ) {
+        error_log( 'EME complete_transaction_fondy API error: ' . $e->getMessage() );
+        return 'failed';
+    }
 
-    $orderStatus = \Cloudipsp\Order::status( $data );
-    $order       = $orderStatus->getData();
-
-    if ( $order['order_status'] == 'approved' ) {
+    if ( ( $order['order_status'] ?? '' ) == 'approved' ) {
         $expected_cur = eme_payment_currency( $payment );
         $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
         if ( ! eme_payment_currency_matches( $order['currency'] ?? null, $expected_cur ) ) {
@@ -1866,143 +1984,196 @@ function eme_notification_instamojo() {
     $instamojo_key        = get_option( 'eme_instamojo_key' );
     $instamojo_auth_token = get_option( 'eme_instamojo_auth_token' );
     $instamojo_salt       = get_option( 'eme_instamojo_salt' );
-    require_once EME_PLUGIN_DIR . 'payment_gateways/instamojo/vendor/autoload.php';
-    $mode = get_option( 'eme_instamojo_env' );
-    if ( preg_match( '/sandbox/', $mode ) ) {
-            $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token, 'https://test.instamojo.com/api/1.1/' );
-    } else {
-            $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token );
+    if ( empty( $instamojo_salt ) ) {
+        http_response_code( 400 );
+        return;
     }
 
-    $instamojo_requestid = eme_sanitize_request( $_POST['payment_request_id'] );
-    $instamojo_paymentid = eme_sanitize_request( $_POST['payment_id'] );
-
-    $payment = eme_get_payment_by_pg_pid( $instamojo_requestid );
+    $instamojo_requestid = eme_sanitize_request( $_POST['payment_request_id'] ?? '' );
+    $instamojo_paymentid = eme_sanitize_request( $_POST['payment_id'] ?? '' );
+    if ( empty( $instamojo_requestid ) || empty( $instamojo_paymentid ) ) {
+        http_response_code( 400 );
+        return;
+    }
 
     // code from https://docs.instamojo.com/docs/payments-api
     $data         = eme_sanitize_request( $_POST );
-    $mac_provided = $data['mac'];  // Get the MAC from the POST data
+    $mac_provided = is_string( $data['mac'] ?? null ) ? $data['mac'] : '';  // Get the MAC from the POST data
     unset( $data['mac'] );  // Remove the MAC key from the data.
-    $ver = explode( '.', phpversion() );
     ksort( $data, SORT_STRING | SORT_FLAG_CASE );
     $mac_calculated = hash_hmac( 'sha1', implode( '|', $data ), $instamojo_salt );
-    if ( $mac_provided == $mac_calculated ) {
-        if ( $data['status'] == 'Credit' ) {
-            $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), eme_payment_currency( $payment ), $gateway );
-            $instamojo_amount = floatval( $data['amount'] );
-            if ( ! eme_payment_amount_is_sufficient( $instamojo_amount, $expected_price ) ) {
-                error_log( "EME instamojo notification price mismatch for payment {$payment['id']}: paid $instamojo_amount, expected $expected_price" );
-                return;
-            }
-            eme_mark_payment_paid( $payment['id'], 1, $gateway, $instamojo_requestid );
-        }
+    if ( empty( $mac_provided ) || ! hash_equals( $mac_calculated, $mac_provided ) ) {
+        http_response_code( 400 );
+        return;
+    }
+    if ( ( $data['status'] ?? '' ) !== 'Credit' ) {
+        return;
+    }
+
+    $payment = eme_get_payment_by_pg_pid( $instamojo_requestid );
+    if ( empty( $payment ) ) {
+        return;
+    }
+    $expected_cur   = eme_payment_currency( $payment );
+    $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
+    if ( ! empty( $data['currency'] ) && ! eme_payment_currency_matches( $data['currency'], $expected_cur ) ) {
+        error_log( 'EME notification_instamojo currency mismatch' );
+        return;
+    }
+    $instamojo_amount = floatval( $data['amount'] ?? 0 );
+    if ( ! eme_payment_amount_is_sufficient( $instamojo_amount, $expected_price ) ) {
+        error_log( "EME instamojo notification price mismatch for payment {$payment['id']}: paid $instamojo_amount, expected $expected_price" );
+        return;
+    }
+    if ( ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $instamojo_paymentid ) ) {
+        error_log( "EME instamojo notification could not mark payment {$payment['id']} as paid" );
     }
 }
 
 function eme_notification_mercadopago() {
-    $gateway = 'mercadopago';
-    if ( get_option( 'eme_mercadopago_demo' ) == 1 ) {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_sandbox_token' );
+    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/mercadopago-api.php';
+    $gateway      = 'mercadopago';
+    $access_token = eme_mercadopago_access_token();
+    if ( empty( $access_token ) ) {
+        http_response_code( 403 );
+        return;
+    }
+
+    // modern webhooks send JSON, IPN and sandbox notifications use query parameters
+    $topic       = '';
+    $resource_id = '';
+    $payload     = @file_get_contents( 'php://input' );
+    if ( is_string( $payload ) && $payload !== '' ) {
+        $json = json_decode( $payload, true );
+        if ( is_array( $json ) ) {
+            $topic = $json['type'] ?? $json['topic'] ?? '';
+            if ( isset( $json['data']['id'] ) ) {
+                $resource_id = $json['data']['id'];
+            } elseif ( isset( $json['data_id'] ) ) {
+                $resource_id = $json['data_id'];
+            } elseif ( isset( $json['id'] ) ) {
+                $resource_id = $json['id'];
+            }
+        }
+    }
+    if ( empty( $topic ) ) {
+        if ( isset( $_GET['topic'] ) && is_string( $_GET['topic'] ) ) {
+            $topic = eme_sanitize_request( $_GET['topic'] );
+        } elseif ( isset( $_GET['type'] ) && is_string( $_GET['type'] ) ) {
+            $topic = eme_sanitize_request( $_GET['type'] );
+        }
+    } elseif ( is_string( $topic ) || is_int( $topic ) ) {
+        $topic = eme_sanitize_request( (string) $topic );
     } else {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_live_token' );
+        $topic = '';
     }
-    if ( ! $eme_mercadopago_access_token ) {
+    if ( empty( $resource_id ) ) {
+        if ( isset( $_GET['id'] ) && is_string( $_GET['id'] ) ) {
+            $resource_id = eme_sanitize_request( $_GET['id'] );
+        } elseif ( isset( $_GET['data_id'] ) && is_string( $_GET['data_id'] ) ) {
+            $resource_id = eme_sanitize_request( $_GET['data_id'] );
+        } elseif ( isset( $_GET['data']['id'] ) && is_string( $_GET['data']['id'] ) ) {
+            $resource_id = eme_sanitize_request( $_GET['data']['id'] );
+        }
+    } elseif ( is_string( $resource_id ) || is_int( $resource_id ) ) {
+        $resource_id = eme_sanitize_request( (string) $resource_id );
+    } else {
+        $resource_id = '';
+    }
+
+    if ( ! in_array( $topic, [ 'payment', 'merchant_order' ], true ) ) {
+        http_response_code( 200 );
+        return;
+    }
+    if ( empty( $resource_id ) || ! ctype_digit( $resource_id ) ) {
+        http_response_code( 400 );
         return;
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/vendor/autoload.php';
-    MercadoPago\SDK::setAccessToken( $eme_mercadopago_access_token );
+    if ( $topic === 'payment' ) {
+        try {
+            $mercadopago_payment = eme_mercadopago_request( 'GET', 'v1/payments/' . $resource_id, [], $access_token );
+        } catch ( \Throwable $e ) {
+            error_log( 'EME MercadoPago notification error: ' . $e->getMessage() );
+            http_response_code( 500 );
+            return;
+        }
+        $status = $mercadopago_payment->status ?? '';
+        if ( in_array( $status, [ 'pending', 'in_process', 'authorized' ], true ) ) {
+            http_response_code( 200 );
+            return;
+        }
+        if ( $status !== 'approved' ) {
+            http_response_code( 200 );
+            return;
+        }
+        $payment_id = (string) ( $mercadopago_payment->external_reference ?? '' );
+        $payment    = empty( $payment_id ) ? false : eme_get_payment( $payment_id );
+        if ( ! $payment ) {
+            http_response_code( 400 );
+            return;
+        }
+        $expected_cur   = eme_payment_currency( $payment );
+        $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
+        if ( ! eme_payment_currency_matches( $mercadopago_payment->currency_id ?? null, $expected_cur ) ) {
+            error_log( 'EME notification_mercadopago currency mismatch' );
+            http_response_code( 400 );
+            return;
+        }
+        $paid_amount = floatval( $mercadopago_payment->transaction_amount ?? 0 );
+        if ( ! eme_payment_amount_is_sufficient( $paid_amount, $expected_price ) ) {
+            error_log( "EME mercadopago notification price mismatch for payment {$payment['id']}: paid $paid_amount, expected $expected_price" );
+            http_response_code( 400 );
+            return;
+        }
+        if ( empty( $mercadopago_payment->id ) || ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $mercadopago_payment->id ) ) {
+            http_response_code( 400 );
+            return;
+        }
+        http_response_code( 200 );
+        return;
+    }
 
-    // the IPN can also arrive for merchant orders, but for EME on the "payment" case will happen
-    $merchant_order        = null;
+    // merchant_order notification: inspect the approved payments in the order
+    try {
+        $merchant_order = eme_mercadopago_request( 'GET', 'v1/merchant_orders/' . $resource_id, [], $access_token );
+    } catch ( \Throwable $e ) {
+        error_log( 'EME MercadoPago notification error: ' . $e->getMessage() );
+        http_response_code( 500 );
+        return;
+    }
+    $payment_id = (string) ( $merchant_order->external_reference ?? '' );
+    $payment    = empty( $payment_id ) ? false : eme_get_payment( $payment_id );
+    if ( ! $payment ) {
+        http_response_code( 400 );
+        return;
+    }
+    $expected_cur   = eme_payment_currency( $payment );
+    $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
+    $paid_amount    = 0;
     $mercadopago_paymentid = '';
-    if ( isset( $_GET['topic'] ) && isset( $_GET['id'] ) && is_numeric( $_GET['id'] ) ) {
-        switch ( sanitize_text_field( wp_unslash( $_GET['topic'] ) ) ) {
-            case 'payment':
-                $mercadopago_paymentid = eme_sanitize_request( $_GET['id'] );
-                $mercadopago_payment   = MercadoPago\Payment::find_by_id( $mercadopago_paymentid );
-                // Get the payment and the corresponding merchant_order reported by the IPN.
-                $merchant_order = MercadoPago\MerchantOrder::find_by_id( $mercadopago_payment->order->id );
-                break;
-            case 'merchant_order':
-                $merchant_order = MercadoPago\MerchantOrder::find_by_id( intval( $_GET['id'] ) );
-                break;
+    foreach ( ( $merchant_order->payments ?? [] ) as $mercadopago_payment ) {
+        if ( ( $mercadopago_payment->status ?? '' ) !== 'approved' ) {
+            continue;
         }
-        if ( $merchant_order ) {
-            $payment_id = $merchant_order->external_reference;
-            $payment    = eme_get_payment( $payment_id );
-            if ( ! $payment ) {
-                http_response_code( 400 );
-                return;
-            }
-
-            $paid_amount = 0;
-            foreach ( $merchant_order->payments as $mercadopago_payment ) {
-                if ( $mercadopago_payment->status == 'approved' ) {
-                    $paid_amount += $mercadopago_payment->transaction_amount;
-                }
-                if ( empty( $mercadopago_paymentid ) ) {
-                    $mercadopago_paymentid = $mercadopago_payment->id;
-                }
-            }
-
-            // If the payment's transaction amount is equal (or bigger) than the merchant_order's amount you can release your items
-            $expected_cur = eme_payment_currency( $payment );
-            $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment_id ), $expected_cur, $gateway );
-            $paid_currency = $merchant_order->payments[0]->currency_id ?? null;
-            if ( ! eme_payment_currency_matches( $paid_currency, $expected_cur ) ) {
-                error_log( 'EME notification_mercadopago currency mismatch' );
-                http_response_code( 400 );
-                return;
-            }
-            if ( $paid_amount >= $merchant_order->total_amount && $paid_amount >= $expected_price ) {
-                if ( ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $mercadopago_paymentid ) ) {
-                    http_response_code( 400 );
-                    return;
-                }
-                http_response_code( 200 );
-            } else {
-                http_response_code( 400 );
-            }
-        } else {
+        if ( ! eme_payment_currency_matches( $mercadopago_payment->currency_id ?? null, $expected_cur ) ) {
+            error_log( 'EME notification_mercadopago currency mismatch' );
             http_response_code( 400 );
+            return;
         }
+        $paid_amount          += floatval( $mercadopago_payment->transaction_amount ?? 0 );
+        $mercadopago_paymentid = $mercadopago_payment->id ?? '';
+    }
+    $order_total = floatval( $merchant_order->total_amount ?? 0 );
+    if ( $paid_amount <= 0 || ( $order_total > 0 && $paid_amount < $order_total ) || ! eme_payment_amount_is_sufficient( $paid_amount, $expected_price ) ) {
+        http_response_code( 400 );
         return;
     }
-
-    // in sandbox, this can arrive too
-    if ( get_option( 'eme_mercadopago_demo' ) == 1 && isset( $_GET['type'] ) && $_GET['type'] == 'payment' && isset( $_GET['data_id'] ) && is_numeric( $_GET['data_id'] ) ) {
-        $mercadopago_paymentid = eme_sanitize_request( $_GET['data_id'] );
-        $mercadopago_payment   = MercadoPago\Payment::find_by_id( $mercadopago_paymentid );
-        if ( $mercadopago_payment->status == 'approved' ) {
-            $paid_amount = $mercadopago_payment->transaction_amount;
-            $payment_id  = $mercadopago_payment->external_reference;
-            $payment     = eme_get_payment( $payment_id );
-            if ( ! $payment ) {
-                http_response_code( 400 );
-                return;
-            }
-            $expected_cur = eme_payment_currency( $payment );
-            $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment_id ), $expected_cur, $gateway );
-            if ( ! eme_payment_currency_matches( $mercadopago_payment->currency_id ?? null, $expected_cur ) ) {
-                error_log( 'EME notification_mercadopago currency mismatch' );
-                http_response_code( 400 );
-                return;
-            }
-            if ( $paid_amount >= $expected_price ) {
-                if ( ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $mercadopago_paymentid ) ) {
-                    http_response_code( 400 );
-                    return;
-                }
-                http_response_code( 200 );
-            } else {
-                http_response_code( 400 );
-            }
-        } else {
-            http_response_code( 400 );
-        }
+    if ( empty( $mercadopago_paymentid ) || ! eme_mark_payment_paid( $payment['id'], 1, $gateway, $mercadopago_paymentid ) ) {
+        http_response_code( 400 );
         return;
     }
+    http_response_code( 200 );
 }
 
 function eme_notification_legacypaypal() {
@@ -2150,17 +2321,19 @@ function eme_notification_fdgg() {
 }
 
 function eme_notification_sumup() {
-    $gateway  = 'sumup'; 
-    if ( empty( get_option( 'eme_sumup_api_key' ) ) ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/sumup/sumup-api.php';
+    $gateway = 'sumup';
+    $api_key = get_option( 'eme_sumup_api_key' );
+    if ( empty( $api_key ) ) {
         return;
     }
 
     // SumUp posts {"event_type":"CHECKOUT_STATUS_CHANGED","id":"<checkout id>"} as JSON
     $checkout_id = '';
-    if ( isset( $_POST['id'] ) ) {
+    if ( isset( $_POST['id'] ) && is_string( $_POST['id'] ) ) {
         $checkout_id = eme_sanitize_request( $_POST['id'] );
     } else {
-        $body = json_decode( file_get_contents( 'php://input' ), true );
+        $body = json_decode( @file_get_contents( 'php://input' ), true );
         if ( is_array( $body ) && ! empty( $body['id'] ) && is_string( $body['id'] ) ) {
             $checkout_id = eme_sanitize_request( $body['id'] );
         }
@@ -2172,14 +2345,14 @@ function eme_notification_sumup() {
 
     // we never trust the notification itself, we ask SumUp for the real status
     try {
-        $checkout = eme_sumup_client()->checkouts()->get( $checkout_id );
+        $checkout = eme_sumup_request( 'GET', 'v0.1/checkouts/' . rawurlencode( $checkout_id ), [], $api_key );
     } catch ( \Throwable $e ) {
         error_log( 'EME SumUp notification error: ' . $e->getMessage() );
         // non-2xx, so SumUp retries the notification
         status_header( 500 );
         exit;
     }
-    if ( $checkout->status == 'PAID' ) {
+    if ( ( $checkout->status ?? '' ) === 'PAID' ) {
         $payment = eme_get_payment_by_pg_pid( $checkout_id );
         if ( ! empty( $payment ) ) {
             $expected_cur = eme_payment_currency( $payment );
@@ -2199,12 +2372,9 @@ function eme_notification_sumup() {
 }
 
 function eme_notification_stripe() {
-    $gateway  = 'stripe'; 
-    $eme_stripe_private_key = get_option( 'eme_stripe_private_key' );
-    $webhook_secret         = get_option( 'eme_stripe_webhook_secret' );
-
-    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/vendor/autoload.php';
-    \Stripe\Stripe::setApiKey( "$eme_stripe_private_key" );
+    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/stripe-api.php';
+    $gateway        = 'stripe';
+    $webhook_secret = get_option( 'eme_stripe_webhook_secret' );
 
     if ( empty( $webhook_secret ) || ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'POST' ) {
         http_response_code( 403 );
@@ -2213,21 +2383,15 @@ function eme_notification_stripe() {
 
     $payload    = @file_get_contents( 'php://input' );
     $sig_header = $_SERVER['HTTP_STRIPE_SIGNATURE'] ?? '';
-    $event      = null;
 
     // verify the signature
-    try {
-        $event = \Stripe\Webhook::constructEvent(
-            $payload,
-            $sig_header,
-            $webhook_secret
-        );
-    } catch ( \UnexpectedValueException $e ) {
-        // Invalid payload
+    if ( ! eme_stripe_verify_signature( $payload, $sig_header, $webhook_secret ) ) {
         http_response_code( 400 );
         return;
-    } catch ( \Stripe\Exception\SignatureVerificationException $e ) {
-        // Invalid signature
+    }
+    $event = json_decode( $payload );
+    if ( ! is_object( $event ) || empty( $event->type ) || empty( $event->data->object ) ) {
+        // Invalid payload
         http_response_code( 400 );
         return;
     }
@@ -2276,21 +2440,24 @@ function eme_notification_fondy() {
         exit;
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/vendor/autoload.php';
-    \Cloudipsp\Configuration::setMerchantId( $merchant_id );
-    \Cloudipsp\Configuration::setSecretKey( $secret_key );
+    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/fondy-api.php';
+
+    // the callback is a json post (or a form post)
+    $data = ! empty( $_POST ) ? wp_unslash( $_POST ) : json_decode( (string) file_get_contents( 'php://input' ), true );
+    if ( ! is_array( $data ) || ! eme_fondy_verify_signature( $data, $secret_key ) || (string) ( $data['merchant_id'] ?? '' ) !== (string) $merchant_id ) {
+        http_response_code( 400 );
+        return;
+    }
 
     try {
-        $result = new \Cloudipsp\Result\Result();
-
-        if ( $result->isApproved() ) {
-            $order_id = $result->getData()['order_id'];
+        if ( ( $data['order_status'] ?? '' ) === 'approved' ) {
+            $order_id = $data['order_id'] ?? '';
             $payment  = eme_get_payment_by_pg_pid( $order_id );
             if ( $payment ) {
                 $expected_cur = eme_payment_currency( $payment );
-                $fondy_amount = $result->getData()['amount'];
+                $fondy_amount = $data['amount'] ?? 0;
                 $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment['id'] ), $expected_cur, $gateway );
-                if ( ! eme_payment_currency_matches( $result->getData()['currency'] ?? null, $expected_cur ) ) {
+                if ( ! eme_payment_currency_matches( $data['currency'] ?? null, $expected_cur ) ) {
                     error_log( 'EME notification_fondy currency mismatch' );
                     return;
                 }
@@ -2334,6 +2501,7 @@ function eme_paypal_webhook() {
 }
 
 function eme_stripe_webhook() {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/stripe-api.php';
     $gateway = "stripe";
     $eme_stripe_private_key = get_option( 'eme_stripe_private_key' );
     if ( empty( $eme_stripe_private_key ) ) {
@@ -2347,37 +2515,36 @@ function eme_stripe_webhook() {
         return;
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/vendor/autoload.php';
-    \Stripe\Stripe::setApiKey( "$eme_stripe_private_key" );
-
     // first check all webhooks, delete the one matching our url and recreate it, otherwise we can't get the secret
     $webhooks = null;
     try {
-        $webhooks = \Stripe\WebhookEndpoint::all( [ 'limit' => 100 ] );
-        if ( ! empty( $webhooks ) ) {
+        $webhooks = eme_stripe_request( 'GET', 'webhook_endpoints', [ 'limit' => 100 ], $eme_stripe_private_key );
+        if ( ! empty( $webhooks->data ) ) {
             foreach ( $webhooks->data as $webhook ) {
-                $endpoint_id = $webhook->id;
-                $endpoint    = \Stripe\WebhookEndpoint::retrieve( "$endpoint_id" );
-                if ( $endpoint->url == $notification_link ) {
-                    $endpoint->delete();
+                if ( $webhook->url == $notification_link ) {
+                    eme_stripe_request( 'DELETE', 'webhook_endpoints/' . rawurlencode( $webhook->id ), [], $eme_stripe_private_key );
                 }
             }
         }
-    } catch ( \Stripe\Exception\InvalidRequestException $e ) {
+    } catch ( Exception $e ) {
         update_option( 'eme_stripe_webhook_error', $e->getMessage() );
         return;
     }
 
     update_option( 'eme_stripe_webhook_secret', '' );
     try {
-        $endpoint = \Stripe\WebhookEndpoint::create(
+        $endpoint = eme_stripe_request(
+            'POST',
+            'webhook_endpoints',
             [
                 'url'            => $notification_link,
+                'api_version'    => EME_STRIPE_API_VERSION,
                 'enabled_events' => [ 'checkout.session.completed', 'checkout.session.async_payment_succeeded' ],
-            ]
+            ],
+            $eme_stripe_private_key
         );
-    } catch ( \Stripe\Exception\InvalidRequestException $e ) {
-            update_option( 'eme_stripe_webhook_error', $e->getMessage() );
+    } catch ( Exception $e ) {
+        update_option( 'eme_stripe_webhook_error', $e->getMessage() );
         return;
     }
     update_option( 'eme_stripe_webhook_secret', $endpoint->secret );
@@ -2386,27 +2553,26 @@ function eme_stripe_webhook() {
 
 function eme_charge_paypal() {
     $gateway = "paypal";
-    if ( ! class_exists( 'EME_PayPal_Client' ) ) {
-        require_once EME_PLUGIN_DIR . 'payment_gateways/paypal/class_eme_paypal.php';
-    }
-    $client = new EME_PayPal_Client();
-    if ( ! $client->is_configured() ) return 0;
-
     $payment_id = intval( $_POST['payment_id'] ?? 0 );
     $price = floatval( $_POST['price'] ?? 0 );
     $cur   = eme_sanitize_request( $_POST['cur'] ?? '' );
     $description = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment = eme_get_payment($payment_id);
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    if ( ! class_exists( 'EME_PayPal_Client' ) ) {
+        require_once EME_PLUGIN_DIR . 'payment_gateways/paypal/class_eme_paypal.php';
+    }
+    $client = new EME_PayPal_Client();
+    if ( ! $client->is_configured() ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     // Validate nonce (price+cur locked)
     if (empty($_POST["eme_{$gateway}_nonce"]) || !wp_verify_nonce($_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}")) {
-        wp_safe_redirect(eme_payment_return_url($payment, 1));
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     $success_link = eme_payment_return_url($payment, $gateway);
@@ -2422,33 +2588,34 @@ function eme_charge_paypal() {
     try {
         $order = $client->create_order( $price, $cur, $description, $payment_id, $success_link, $cancel_link );
         eme_update_payment_pg_pid( $payment_id, $order['id'] );
-        foreach ( $order['links'] as $link ) {
-            if ( $link['rel'] === 'approve' ) {
-                wp_redirect( $link['href'] );
-                exit;
+        if ( ! empty( $order['links'] ) && is_array( $order['links'] ) ) {
+            foreach ( $order['links'] as $link ) {
+                if ( $link['rel'] === 'approve' ) {
+                    wp_redirect( $link['href'] );
+                    exit;
+                }
             }
         }
+        eme_payment_charge_abort( $payment, $gateway, 2, 'no approve link in create_order response' );
     } catch ( Exception $e ) {
-        error_log( 'PayPal create_order error: ' . $e->getMessage() );
+        eme_payment_charge_abort( $payment, $gateway, 2, 'create_order error: ' . $e->getMessage() );
     }
 }
 
 function eme_charge_legacypaypal() {
     $gateway             = 'legacypaypal';
-    $eme_paypal_business = get_option( 'eme_legacypaypal_business' );
-    if ( ! $eme_paypal_business ) {
-        return;
-    }
-
     $payment_id  = intval( $_POST['payment_id'] ?? 0 );
     $price       = floatval( $_POST['price'] ?? 0 );
     $cur         = eme_sanitize_request( $_POST['cur'] ?? '' );
     $description = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment     = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    $eme_paypal_business = get_option( 'eme_legacypaypal_business' );
+    if ( ! $eme_paypal_business ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $success_link      = eme_payment_return_url( $payment, 0 );
@@ -2458,8 +2625,7 @@ function eme_charge_legacypaypal() {
 
     // no cheating (price+cur locked)
     if ( empty( $_POST["eme_{$gateway}_nonce"] ) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect( eme_payment_return_url( $payment, 1 ) );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -2514,20 +2680,18 @@ function eme_charge_legacypaypal() {
 
 function eme_charge_webmoney() {
     $gateway            = 'webmoney';
-    $eme_webmoney_purse = get_option( 'eme_webmoney_purse' );
-    if ( ! $eme_webmoney_purse ) {
-        return;
-    }
-
     $payment_id  = intval( $_POST['payment_id'] ?? 0 );
     $price       = floatval( $_POST['price'] ?? 0 );
     $cur         = eme_sanitize_request( $_POST['cur'] ?? '' );
     $description = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment     = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    $eme_webmoney_purse = get_option( 'eme_webmoney_purse' );
+    if ( ! $eme_webmoney_purse ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $success_link      = eme_payment_return_url( $payment, 0 );
@@ -2537,8 +2701,7 @@ function eme_charge_webmoney() {
 
     // no cheating (price+cur locked)
     if ( empty( $_POST["eme_{$gateway}_nonce"] ) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect( $fail_link );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -2571,21 +2734,19 @@ function eme_charge_webmoney() {
 
 function eme_charge_worldpay() {
     $gateway             = 'worldpay';
-    $worldpay_instid     = get_option( 'eme_worldpay_instid' );
-    $worldpay_md5_secret = get_option( 'eme_worldpay_md5_secret' );
-    if ( ! $worldpay_instid ) {
-        return;
-    }
-
     $payment_id  = intval( $_POST['payment_id'] ?? 0 );
     $price       = floatval( $_POST['price'] ?? 0 );
     $cur         = eme_sanitize_request( $_POST['cur'] ?? '' );
     $description = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment     = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    $worldpay_instid     = get_option( 'eme_worldpay_instid' );
+    $worldpay_md5_secret = get_option( 'eme_worldpay_md5_secret' );
+    if ( ! $worldpay_instid ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $events_page_link  = eme_get_events_page();
@@ -2593,8 +2754,7 @@ function eme_charge_worldpay() {
 
     // no cheating (price+cur locked)
     if ( empty( $_POST["eme_{$gateway}_nonce"] ) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect( eme_payment_return_url( $payment, 1 ) );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -2641,20 +2801,18 @@ function eme_charge_worldpay() {
 
 function eme_charge_opayo() {
     $gateway     = 'opayo';
-    $vendor_name = get_option( 'eme_opayo_vendor_name' );
-    if ( ! $vendor_name ) {
-        return;
-    }
-
     $payment_id  = intval( $_POST['payment_id'] ?? 0 );
     $price       = floatval( $_POST['price'] ?? 0 );
     $cur         = eme_sanitize_request( $_POST['cur'] ?? '' );
     $description = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment     = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    $vendor_name = get_option( 'eme_opayo_vendor_name' );
+    if ( ! $vendor_name ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $success_link = eme_payment_return_url( $payment, 0 );
@@ -2666,8 +2824,7 @@ function eme_charge_opayo() {
 
     // no cheating (price+cur locked)
     if ( empty( $_POST["eme_{$gateway}_nonce"] ) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect( eme_payment_return_url( $payment, 1 ) );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -2730,7 +2887,11 @@ function eme_charge_opayo() {
     ];
 
     require_once EME_PLUGIN_DIR . 'payment_gateways/opayo/eme-opayo-util.php';
-    $crypt = SagepayUtil::encryptAes( SagepayUtil::arrayToQueryString( $query ), $opayo_pwd );
+    try {
+        $crypt = SagepayUtil::encryptAes( SagepayUtil::arrayToQueryString( $query ), $opayo_pwd );
+    } catch ( Throwable $e ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'encryption error: ' . $e->getMessage() );
+    }
 
     $form  = "<form action='$url' method='post' name='eme_opayo_gateway_form' id='eme_opayo_gateway_form'>";
     $form .= "<input type='hidden' name='VPSProtocol' value='3.00'>";
@@ -2748,21 +2909,19 @@ function eme_charge_opayo() {
 
 function eme_charge_fdgg() {
     $gateway       = 'fdgg';
-    $store_name    = get_option( 'eme_fdgg_store_name' );
-    $shared_secret = get_option( 'eme_fdgg_shared_secret' );
-    if ( ! $store_name ) {
-        return;
-    }
-
     $payment_id  = intval( $_POST['payment_id'] ?? 0 );
     $price       = floatval( $_POST['price'] ?? 0 );
     $cur         = eme_sanitize_request( $_POST['cur'] ?? '' );
     $description = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment     = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    $store_name    = get_option( 'eme_fdgg_store_name' );
+    $shared_secret = get_option( 'eme_fdgg_shared_secret' );
+    if ( ! $store_name ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $success_link = eme_payment_return_url( $payment, 0 );
@@ -2770,8 +2929,7 @@ function eme_charge_fdgg() {
 
     // no cheating (price+cur locked)
     if ( empty( $_POST["eme_{$gateway}_nonce"] ) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect( $fail_link );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -2823,6 +2981,7 @@ function eme_charge_fdgg() {
 }
 
 function eme_charge_stripe() {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/stripe-api.php';
     $gateway = "stripe";
     $events_page_link = eme_get_events_page();
     $payment_id       = intval( $_POST['payment_id'] ?? 0 );
@@ -2831,19 +2990,15 @@ function eme_charge_stripe() {
     $description      = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment          = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
     }
 
     $success_link     = eme_payment_return_url( $payment, $gateway );
     $cancel_link      = eme_payment_url( $payment );
-    $fail_link        = eme_payment_return_url( $payment, 1 );
 
     // no cheating (price+cur locked)
     if ( empty($_POST["eme_{$gateway}_nonce"]) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect($fail_link);
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -2858,10 +3013,6 @@ function eme_charge_stripe() {
     if ( empty( $item_name ) ) {
         $item_name = $description;
     }
-
-    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/vendor/autoload.php';
-    \Stripe\Stripe::setApiKey( "$eme_stripe_private_key" );
-    \Stripe\Stripe::setAppInfo( 'WordPress Events Made Easy Stripe plugin' );
 
     $stripe_session_params = [
         'payment_intent_data'  => [ 'description' => $description ],
@@ -2894,7 +3045,15 @@ function eme_charge_stripe() {
         }
     }
 
-    $stripe_session = \Stripe\Checkout\Session::create($stripe_session_params);
+    try {
+        $stripe_session = eme_stripe_request( 'POST', 'checkout/sessions', $stripe_session_params, $eme_stripe_private_key );
+    } catch ( Exception $e ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'session creation failed: ' . $e->getMessage() );
+    }
+
+    if ( empty( $stripe_session->url ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'session creation returned no checkout url' );
+    }
 
     $stripe_session_id = $stripe_session->id;
     eme_update_payment_pg_pid( $payment_id, $stripe_session_id );
@@ -2905,14 +3064,6 @@ function eme_charge_stripe() {
 
 function eme_charge_braintree() {
     $gateway                   = 'braintree';
-    $eme_braintree_private_key = get_option( 'eme_braintree_private_key' );
-    $eme_braintree_public_key  = get_option( 'eme_braintree_public_key' );
-    $eme_braintree_merchant_id = get_option( 'eme_braintree_merchant_id' );
-    $eme_braintree_env         = get_option( 'eme_braintree_env' );
-    if ( empty($eme_braintree_public_key) || empty($eme_braintree_private_key) || empty($eme_braintree_merchant_id) ) {
-        return;
-    }
-
     $payment_id   = intval( $_POST['payment_id'] ?? 0 );
     $price        = floatval( $_POST['price'] ?? 0 );
     $cur          = eme_sanitize_request( $_POST['cur'] ?? '' );
@@ -2920,18 +3071,20 @@ function eme_charge_braintree() {
     $description  = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment      = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    require_once EME_PLUGIN_DIR . 'payment_gateways/braintree/braintree-api.php';
+    $braintree_cfg = eme_braintree_config();
+    if ( ! $braintree_cfg ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $success_link = eme_payment_return_url( $payment, 0 );
-    $fail_link    = eme_payment_return_url( $payment, 1 );
 
     // no cheating (price+cur locked)
     if ( empty($_POST["eme_{$gateway}_nonce"]) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect($fail_link);
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -2941,49 +3094,44 @@ function eme_charge_braintree() {
     // check if payment is still possible via this gateway
     eme_payment_charge_guard( $payment, $gateway );
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/braintree/vendor/autoload.php';
     if ( ! isset( $_POST['braintree_nonce'] ) ) {
-        wp_safe_redirect($fail_link);
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
-    $braintree_gateway = new Braintree\Gateway(
-        [
-            'environment' => $eme_braintree_env,
-            'merchantId'  => $eme_braintree_merchant_id,
-            'publicKey'   => $eme_braintree_public_key,
-            'privateKey'  => $eme_braintree_private_key,
-        ]
-    );
-    $result = $braintree_gateway->transaction()->sale(
-        [
-            'amount'             => $price,
-            'paymentMethodNonce' => sanitize_text_field( wp_unslash( $_POST['braintree_nonce'] ) ),
-            'orderId'            => $payment_id,
-            'options'            => [ 'submitForSettlement' => true ],
-        ]
-    );
-    if ( $result->success ) {
-        $transaction = $result->transaction;
-        if (!eme_mark_payment_paid( $payment_id, 1, $gateway, $transaction->id )) {
+    // braintree wants a decimal amount string, e.g. "10.50"
+    $amount = in_array( $cur, eme_zero_decimal_currencies() ) ? (string) intval( $price ) : number_format( (float) $price, 2, '.', '' );
+    try {
+        $result = eme_braintree_request(
+            'POST',
+            '/transactions',
+            $braintree_cfg,
+            'transaction',
+            [
+                'type'                 => 'sale',
+                'amount'               => $amount,
+                'payment-method-nonce' => sanitize_text_field( wp_unslash( $_POST['braintree_nonce'] ) ),
+                'order-id'             => (string) $payment_id,
+                'options'              => [ 'submit-for-settlement' => true ],
+            ]
+        );
+    } catch ( Exception $e ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API error: ' . $e->getMessage() );
+    }
+    if ( ! empty( $result['transaction']['id'] ) ) {
+        $transaction_id = $result['transaction']['id'];
+        if (!eme_mark_payment_paid( $payment_id, 1, $gateway, $transaction_id )) {
             // the customer was charged already: log for manual follow-up, but don't send them to the fail page
-            error_log( "EME $gateway: charged (transaction {$transaction->id}) but could not mark payment $payment_id as paid" );
+            error_log( "EME $gateway: charged (transaction $transaction_id) but could not mark payment $payment_id as paid" );
         }
         wp_safe_redirect($success_link);
         exit;
     } else {
-        wp_safe_redirect($fail_link);
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 1, 'transaction failed: ' . ( eme_braintree_error_message( $result ) ?: 'unknown error' ) );
     }
 }
 
 function eme_charge_instamojo() {
-    $gateway              = 'instamojo';
-    $instamojo_key        = get_option( 'eme_instamojo_key' );
-    $instamojo_auth_token = get_option( 'eme_instamojo_auth_token' );
-    if ( ! $instamojo_key || ! $instamojo_auth_token ) {
-        return;
-    }
-
+    require_once EME_PLUGIN_DIR . 'payment_gateways/instamojo/instamojo-api.php';
+    $gateway           = 'instamojo';
     $events_page_link  = eme_get_events_page();
     $payment_id        = intval( $_POST['payment_id'] ?? 0 );
     $price             = floatval( $_POST['price'] ?? 0 );
@@ -2991,19 +3139,21 @@ function eme_charge_instamojo() {
     $description       = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment           = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    $instamojo_key        = get_option( 'eme_instamojo_key' );
+    $instamojo_auth_token = get_option( 'eme_instamojo_auth_token' );
+    if ( ! $instamojo_key || ! $instamojo_auth_token ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $return_link       = eme_payment_return_url( $payment, $gateway );
-    $fail_link         = eme_payment_return_url( $payment, 1 );
     $notification_link = add_query_arg( [ 'eme_eventAction' => "{$gateway}_notification" ], $events_page_link );
 
     // no cheating (price+cur locked)
-    if ( empty($_POST["eme_{$gateway}_nonce"]) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect($fail_link);
-        exit;
+    if ( empty( $_POST["eme_{$gateway}_nonce"] ) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -3013,99 +3163,114 @@ function eme_charge_instamojo() {
     // check if payment is still possible via this gateway
     eme_payment_charge_guard( $payment, $gateway );
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/instamojo/vendor/autoload.php';
     $mode = get_option( 'eme_instamojo_env' );
-    if ( preg_match( '/sandbox/', $mode ) ) {
-        $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token, 'https://test.instamojo.com/api/1.1/' );
-    } else {
-        $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token );
-    }
     try {
-        $instamojo_payment = $api->paymentRequestCreate(
+        $instamojo_payment = eme_instamojo_request(
+            'POST',
+            'payment-requests/',
             [
                 'purpose'      => $description,
-                'amount'       => "$price",
+                'amount'       => (string) $price,
                 'redirect_url' => $return_link,
-                'webhook'      => $notification_link
-            ]
+                'webhook'      => $notification_link,
+            ],
+            $instamojo_key,
+            $instamojo_auth_token,
+            $mode
         );
-        $url = $instamojo_payment['longurl'];
-    } catch ( Exception $e ) {
-        $url = '';
-        print 'Instamojo API call failed: ' . esc_html( $e->getMessage() );
+        $instamojo_request = $instamojo_payment->payment_request ?? null;
+        $instamojo_requestid = $instamojo_request->id ?? '';
+        $url                  = $instamojo_request->longurl ?? '';
+    } catch ( \Throwable $e ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call failed: ' . $e->getMessage() );
     }
 
-    if ( ! empty( $url ) ) {
-        // we'll store the instamojo payment id already, so when people arrive to the redirecturl before the webhook fired, we can check for it
-        eme_update_payment_pg_pid( $payment['id'], $instamojo_payment['id'] );
-        wp_redirect($url);
-        exit;
+    if ( empty( $instamojo_requestid ) || empty( $url ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call returned no checkout url' );
     }
+    // we'll store the instamojo request id already, so completion can verify the return URL before the webhook fired
+    eme_update_payment_pg_pid( $payment['id'], $instamojo_requestid );
+    wp_redirect( $url, 303 );
+    exit;
 }
 
 function eme_charge_mercadopago() {
-    $gateway = 'mercadopago';
-    if ( get_option( 'eme_mercadopago_demo' ) == 1 ) {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_sandbox_token' );
-    } else {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_live_token' );
-    }
-    if ( ! $eme_mercadopago_access_token ) {
-        return;
-    }
-
-    // we get the external reference back as a post
-    // // we also get the mercado pago payment id, merchant order and status back as post, but we won't trust it
-    $payment_id   = intval( $_POST['external_reference'] ?? 0 );
+    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/mercadopago-api.php';
+    $gateway      = 'mercadopago';
+    $payment_id   = intval( $_POST['payment_id'] ?? 0 );
+    $price        = floatval( $_POST['price'] ?? 0 );
+    $cur          = eme_sanitize_request( $_POST['cur'] ?? '' );
+    $description  = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment      = eme_get_payment( $payment_id );
-    $success_link = eme_payment_return_url( $payment, 0 );
-    $fail_link    = eme_payment_return_url( $payment, 1 );
+    if ( empty( $payment ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
 
-    // MercadoPago's checkout JS submits this POST itself (we can't inject a
-    // nonce into its request), so CSRF protection relies on:
-    //   1. eme_payment_charge_guard() refusing disallowed payments/gateways, and
-    //   2. re-querying the MercadoPago API below and only marking paid when the
-    //      API confirms an approved payment for this external_reference.
-    // Re-marking an already-paid payment is a no-op (pg_handled guard in
-    // eme_mark_payment_paid()).
+    $access_token = eme_mercadopago_access_token();
+    if ( empty( $access_token ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
+    }
+
+    if ( empty( $_POST["eme_{$gateway}_nonce"] ) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 3 );
+    }
+
+    // Recalculate from the current payment, never from the submitted currency.
+    $cur   = eme_payment_currency( $payment );
+    $price = eme_payment_gateway_total( eme_get_payment_price( $payment_id ), $cur, $gateway );
+
+    // check if payment is still possible via this gateway
     eme_payment_charge_guard( $payment, $gateway );
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/vendor/autoload.php';
-    MercadoPago\SDK::setAccessToken( $eme_mercadopago_access_token );
-    $filter = [
-        'external_reference' => $payment_id,
-    ];
-    $paid_amount = 0;
-    $mercadopago_payments = MercadoPago\Payment::search( $filter );
-    foreach ( $mercadopago_payments as $mercadopago_payment ) {
-        if ( $mercadopago_payment->status == 'approved' ) {
-            $paid_amount          += $mercadopago_payment->transaction_amount;
-            $mercadopago_paymentid = $mercadopago_payment->id;
-        }
+    $events_page_link  = eme_get_events_page();
+    $return_link       = eme_payment_return_url( $payment, $gateway );
+    $notification_link = add_query_arg( [ 'eme_eventAction' => "{$gateway}_notification" ], $events_page_link );
+    $item_name         = get_option( 'blog_name' );
+    if ( empty( $item_name ) ) {
+        $item_name = $description;
     }
 
-    $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment_id ), eme_payment_currency( $payment ), $gateway );
-    if ( $paid_amount >= $expected_price ) {
-        if (!eme_mark_payment_paid( $payment_id, 1, $gateway, $mercadopago_paymentid )) {
-            // the customer was charged already: log for manual follow-up, but don't send them to the fail page
-            error_log( "EME $gateway: charged (payment $mercadopago_paymentid) but could not mark payment $payment_id as paid" );
-        }
-        wp_safe_redirect($success_link);
-        exit;
-    } else {
-        wp_safe_redirect($fail_link);
-        exit;
+    $preference = [
+        'items'              => [
+            [
+                'title'       => $item_name,
+                'description' => $description,
+                'quantity'    => 1,
+                'currency_id' => $cur,
+                'unit_price'  => floatval( $price ),
+            ],
+        ],
+        'external_reference' => (string) $payment_id,
+        'notification_url'   => $notification_link,
+        'back_urls'          => [
+            'success' => $return_link,
+            'failure' => $return_link,
+            'pending' => $return_link,
+        ],
+        'binary_mode'        => true,
+    ];
+    if ( strpos( $return_link, 'https://' ) === 0 ) {
+        $preference['auto_return'] = 'approved';
     }
+
+    try {
+        $preference_result = eme_mercadopago_request( 'POST', 'checkout/preferences', $preference, $access_token );
+    } catch ( \Throwable $e ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call failed: ' . $e->getMessage() );
+    }
+
+    $preference_id = $preference_result->id ?? '';
+    $init_point    = $preference_result->init_point ?? '';
+    if ( empty( $preference_id ) || empty( $init_point ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call returned no checkout url' );
+    }
+    eme_update_payment_pg_pid( $payment['id'], $preference_id );
+    wp_redirect( $init_point, 303 );
+    exit;
 }
 
 function eme_charge_fondy() {
     $gateway = 'fondy';
-
-    $merchant_id = get_option( "eme_{$gateway}_merchant_id" );
-    $secret_key  = get_option( "eme_{$gateway}_secret_key" );
-    if ( ! $merchant_id || ! $secret_key ) {
-        return;
-    }
 
     $payment_id  = intval( $_POST['payment_id'] ?? 0 );
     $price       = floatval( $_POST['price'] ?? 0 );
@@ -3114,20 +3279,22 @@ function eme_charge_fondy() {
 
     $payment = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
+    }
+
+    $merchant_id = get_option( "eme_{$gateway}_merchant_id" );
+    $secret_key  = get_option( "eme_{$gateway}_secret_key" );
+    if ( ! $merchant_id || ! $secret_key ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $events_page_link  = eme_get_events_page();
     $notification_link = add_query_arg( [ 'eme_eventAction' => "{$gateway}_notification" ], $events_page_link );
     $success_link      = eme_payment_return_url( $payment, 0 );
-    $fail_link         = eme_payment_return_url( $payment, 1 );
 
     // no cheating (price+cur locked)
     if ( empty($_POST["eme_{$gateway}_nonce"]) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect($fail_link);
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -3137,14 +3304,12 @@ function eme_charge_fondy() {
     // check if payment is still possible via this gateway
     eme_payment_charge_guard( $payment, $gateway );
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/vendor/autoload.php';
-    \Cloudipsp\Configuration::setMerchantId( $merchant_id );
-    \Cloudipsp\Configuration::setSecretKey( $secret_key );
+    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/fondy-api.php';
 
     $data = [
         'order_id'            => "ep-{$payment_id}",
         'order_desc'          => $description,
-        'amount'              => $price,
+        'amount'              => (int) round( $price ), // minor units, must be an integer
         'currency'            => $cur,
         'server_callback_url' => $notification_link,
         'response_url'        => $success_link,
@@ -3154,13 +3319,15 @@ function eme_charge_fondy() {
     ];
 
     try {
-        $response = \Cloudipsp\Checkout::url( $data );
-        eme_update_payment_pg_pid( $payment_id, "ep-{$payment_id}" );
-        $response->toCheckout();
-    } catch ( \Exception $e ) {
-        error_log("Fondy API error: {$e->getMessage()}");
-        wp_safe_redirect($fail_link);
-        exit;
+        $response = eme_fondy_request( 'checkout/url/', $data, $merchant_id, $secret_key );
+        if ( ! empty( $response['checkout_url'] ) ) {
+            eme_update_payment_pg_pid( $payment_id, "ep-{$payment_id}" );
+            wp_redirect( $response['checkout_url'], 303 );
+            exit;
+        }
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call returned no checkout url' );
+    } catch ( Exception $e ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API error: ' . $e->getMessage() );
     }
 }
 
@@ -3221,61 +3388,48 @@ function eme_refund_booking_bancontactwero( $booking ) {
 }
 
 function eme_refund_booking_mercadopago( $booking ) {
-    if ( get_option( 'eme_mercadopago_demo' ) == 1 ) {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_sandbox_token' );
-    } else {
-        $eme_mercadopago_access_token = get_option( 'eme_mercadopago_live_token' );
+    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/mercadopago-api.php';
+    $access_token = eme_mercadopago_access_token();
+    if ( empty( $access_token ) || empty( $booking['pg_pid'] ) ) {
+        return false;
     }
-    if ( ! $eme_mercadopago_access_token ) {
-        return;
-    }
-
-    require_once EME_PLUGIN_DIR . 'payment_gateways/mercadopago/vendor/autoload.php';
-    MercadoPago\SDK::setAccessToken( $eme_mercadopago_access_token );
 
     try {
-        $payment = MercadoPago\Payment::find_by_id( $booking['pg_pid'] );
-        $payment->refund();
-        // now check it
-        $payment = MercadoPago\Payment::find_by_id( $booking['pg_pid'] );
-        if ( $payment->status == 'refunded' ) {
-            return true;
-        } else {
-            return false;
-        }
-    } catch ( Exception $e ) {
-        //print('Error: ' . $e->getMessage());
+        $response = eme_mercadopago_request( 'POST', 'v1/payments/' . rawurlencode( $booking['pg_pid'] ) . '/refunds', [], $access_token );
+        return ! empty( $response->id );
+    } catch ( \Throwable $e ) {
+        error_log( 'EME MercadoPago refund error: ' . $e->getMessage() );
         return false;
     }
 }
 
 function eme_refund_booking_instamojo( $booking ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/instamojo/instamojo-api.php';
     $instamojo_key        = get_option( 'eme_instamojo_key' );
     $instamojo_auth_token = get_option( 'eme_instamojo_auth_token' );
-    if ( ! $instamojo_key || ! $instamojo_auth_token ) {
-        return;
+    if ( empty( $instamojo_key ) || empty( $instamojo_auth_token ) || empty( $booking['pg_pid'] ) ) {
+        return false;
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/instamojo/vendor/autoload.php';
     $mode = get_option( 'eme_instamojo_env' );
-    if ( preg_match( '/sandbox/', $mode ) ) {
-        $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token, 'https://test.instamojo.com/api/1.1/' );
-    } else {
-        $api = new Instamojo\Instamojo( $instamojo_key, $instamojo_auth_token );
-    }
     try {
         $event    = eme_get_event( $booking['event_id'] );
-        $response = $api->refundCreate(
+        $response = eme_instamojo_request(
+            'POST',
+            'refunds/',
             [
                 'payment_id' => $booking['pg_pid'],
                 'type'       => 'QFL',
                 // translators: %1$s is the event name, %2$d is the payment ID
-                'body'       => sprintf(__( 'Booking refunded for %1$s, payment id %2$d', 'events-made-easy' ),$event['event_name'],$booking['payment_id'])
-            ]
+                'body'       => sprintf( __( 'Booking refunded for %1$s, payment id %2$d', 'events-made-easy' ), $event['event_name'] ?? '', $booking['payment_id'] ),
+            ],
+            $instamojo_key,
+            $instamojo_auth_token,
+            $mode
         );
-        return true;
-    } catch ( Exception $e ) {
-        //print('Error: ' . $e->getMessage());
+        return ! empty( $response->refund->id );
+    } catch ( \Throwable $e ) {
+        error_log( 'EME Instamojo refund error: ' . $e->getMessage() );
         return false;
     }
 }
@@ -3289,31 +3443,12 @@ function eme_refund_booking_fondy( $booking ) {
         return;
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/vendor/autoload.php';
-    \Cloudipsp\Configuration::setMerchantId( $merchant_id );
-    \Cloudipsp\Configuration::setSecretKey( $secret_key );
-
-    try {
-        $order_data  = [
-            'order_id' => $booking['pg_pid'],
-        ];
-        $orderStatus = \Cloudipsp\Order::status( $order_data );
-        $order       = $orderStatus->getData();
-
-        $refund_data = [
-            'order_id' => $booking['pg_pid'],
-            'amount'   => $order['amount'],
-            'currency' => $order['currency'],
-        ];
-        $response    = \Cloudipsp\Order::reverse( $refund_data );
-        return $response->isReversed();
-    } catch ( \Exception $e ) {
-        error_log("Fondy refund API error: {$e->getMessage()}");
-        return false;
-    }
+    require_once EME_PLUGIN_DIR . 'payment_gateways/fondy/fondy-api.php';
+    return eme_fondy_refund( $booking['pg_pid'], $merchant_id, $secret_key );
 }
 
 function eme_refund_booking_stripe( $booking ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/stripe-api.php';
     $gateway = 'stripe';
 
     $eme_stripe_private_key = get_option( 'eme_stripe_private_key' );
@@ -3321,12 +3456,9 @@ function eme_refund_booking_stripe( $booking ) {
         return;
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/stripe/vendor/autoload.php';
-    \Stripe\Stripe::setApiKey( "$eme_stripe_private_key" );
-
     $stripe_pi_id = $booking['pg_pid'];
     try {
-        $re = \Stripe\Refund::create( [ 'payment_intent' => $stripe_pi_id ] );
+        $re = eme_stripe_request( 'POST', 'refunds', [ 'payment_intent' => $stripe_pi_id ], $eme_stripe_private_key );
     } catch ( Exception $e ) {
         return false;
     }
@@ -3337,38 +3469,13 @@ function eme_refund_booking_stripe( $booking ) {
 function eme_refund_booking_braintree( $booking ) {
     $gateway = 'braintree';
 
-    $eme_braintree_private_key = get_option( 'eme_braintree_private_key' );
-    $eme_braintree_public_key  = get_option( 'eme_braintree_public_key' );
-    $eme_braintree_merchant_id = get_option( 'eme_braintree_merchant_id' );
-    $eme_braintree_env         = get_option( 'eme_braintree_env' );
-    if ( empty($eme_braintree_public_key) || empty($eme_braintree_private_key) || empty($eme_braintree_merchant_id) ) {
+    require_once EME_PLUGIN_DIR . 'payment_gateways/braintree/braintree-api.php';
+    $braintree_cfg = eme_braintree_config();
+    if ( ! $braintree_cfg ) {
         return;
     }
 
-    require_once EME_PLUGIN_DIR . 'payment_gateways/braintree/vendor/autoload.php';
-    $braintree_gateway = new Braintree\Gateway(
-        [
-            'environment' => $eme_braintree_env,
-            'merchantId'  => $eme_braintree_merchant_id,
-            'publicKey'   => $eme_braintree_public_key,
-            'privateKey'  => $eme_braintree_private_key,
-        ]
-    );
-    $transaction_id    = $booking['pg_pid'];
-    try {
-        $transaction_gateway = $braintree_gateway->transaction();
-        $transaction         = $transaction_gateway->find( $transaction_id );
-        if ( in_array( $transaction->status, [ Braintree\Transaction::AUTHORIZED, Braintree\Transaction::SUBMITTED_FOR_SETTLEMENT ], true ) ) {
-            $result = $transaction_gateway->void( $transaction_id );
-        } elseif ( Braintree\Transaction::SETTLED === $transaction->status ) {
-            $result = $transaction_gateway->refund( $transaction_id );
-        } else {
-            return false;
-        }
-    } catch ( Exception $e ) {
-        return false;
-    }
-    return $result->success;
+    return eme_braintree_refund( $booking['pg_pid'], $braintree_cfg );
 }
 
 function eme_charge_mollie() {
@@ -3380,25 +3487,21 @@ function eme_charge_mollie() {
     $description      = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment          = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
     }
 
     $api_key = get_option( 'eme_mollie_api_key' );
     if ( ! $api_key ) {
-        return;
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $return_link       = eme_payment_return_url( $payment, $gateway );
-    $fail_link         = eme_payment_return_url( $payment, $gateway );
     $cancel_link       = eme_payment_url( $payment );
     $notification_link = add_query_arg( [ 'eme_eventAction' => "{$gateway}_notification" ], $events_page_link );
 
     // no cheating (price+cur locked)
     if ( empty($_POST["eme_{$gateway}_nonce"]) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect($fail_link);
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -3408,55 +3511,40 @@ function eme_charge_mollie() {
     // check if payment is still possible via this gateway
     eme_payment_charge_guard( $payment, $gateway );
 
-    // Avoid loading the Mollie API if it is already loaded by another plugin
-    if ( ! class_exists( 'Mollie\Api\MollieApiClient' ) ) {
-        require_once EME_PLUGIN_DIR . 'payment_gateways/Mollie/vendor/autoload.php';
-    }
-    $mollie = new \Mollie\Api\MollieApiClient();
+    require_once EME_PLUGIN_DIR . 'payment_gateways/Mollie/mollie-api.php';
 
-    // Mollie needs the price in EUR and 2 decimals
     try {
-        $mollie->setApiKey( $api_key );
-        if (version_compare(\Mollie\Api\MollieApiClient::CLIENT_VERSION, '3.0.0', '>=')) {
-            $mollie_payment = $mollie->send(
-                new \Mollie\Api\Http\Requests\CreatePaymentRequest(
-                    description: $description,
-                    amount: new \Mollie\Api\Http\Data\Money(currency: $cur, value: sprintf( '%01.2f', $price )),
-                    redirectUrl: $return_link,
-                    cancelUrl: $cancel_link,
-                    webhookUrl: $notification_link,
-                    metadata: ['payment_id' => $payment_id]
-                )
-            );
-        } else {
-            $mollie_payment = $mollie->payments->create(
-                [
-                    'amount'      => [
-                        'currency' => $cur,
-                        'value'    => sprintf( '%01.2f', $price ),
-                    ],
-                    'description' => $description,
-                    'redirectUrl' => $return_link,
-                    'webhookUrl'  => $notification_link,
-                    'cancelUrl'   => $cancel_link,
-                    'metadata'    => [
-                        'payment_id' => $payment_id,
-                    ],
-                ]
-            );
-        }
-        $url = $mollie_payment->getCheckoutUrl();
-    } catch ( \Mollie\Api\Exceptions\ApiException $e ) {
-        $url = '';
-        print 'Mollie API call failed: ' . esc_html( $e->getMessage() );
+        $mollie_payment = eme_mollie_request(
+            'POST',
+            'payments',
+            [
+                'amount'      => [
+                    'currency' => $cur,
+                    'value'    => sprintf( '%01.2f', $price ),
+                ],
+                'description' => $description,
+                'redirectUrl' => $return_link,
+                'webhookUrl'  => $notification_link,
+                'cancelUrl'   => $cancel_link,
+                'metadata'    => [
+                    'payment_id' => $payment_id,
+                ],
+            ],
+            $api_key
+        );
+        $url = $mollie_payment->_links->checkout->href ?? '';
+    } catch ( Exception $e ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call failed: ' . $e->getMessage() );
     }
 
-    if ( ! empty( $url ) ) {
-        // we'll store the mollie payment id already, so when people arrive to the redirecturl before the webhook fired, we can check for it
-        eme_update_payment_pg_pid( $payment['id'], $mollie_payment->id );
-        wp_redirect($url);
-        exit;
+    if ( empty( $url ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call returned no checkout url' );
     }
+
+    // we'll store the mollie payment id already, so when people arrive to the redirecturl before the webhook fired, we can check for it
+    eme_update_payment_pg_pid( $payment['id'], $mollie_payment->id );
+    wp_redirect( $url );
+    exit;
 }
 
 function eme_complete_transaction_mollie( $payment ) {
@@ -3469,36 +3557,32 @@ function eme_notification_mollie( $mollie_payment_id = 0 ) {
     if ( ! $api_key ) {
         return 'failed';
     }
-    // Avoid loading the Mollie API if it is already loaded by another plugin
-    if ( ! class_exists( 'Mollie\Api\MollieApiClient' ) ) {
-        require_once EME_PLUGIN_DIR . 'payment_gateways/Mollie/vendor/autoload.php';
-    }
+    require_once EME_PLUGIN_DIR . 'payment_gateways/Mollie/mollie-api.php';
 
-    $mollie = new \Mollie\Api\MollieApiClient();
     if ( ! $mollie_payment_id ) {
-        $mollie_payment_id = eme_sanitize_request( $_POST['id'] );
+        $mollie_payment_id = eme_sanitize_request( $_POST['id'] ?? '' );
+    }
+    if ( empty( $mollie_payment_id ) ) {
+        return 'failed';
     }
     try {
-        $mollie->setApiKey( $api_key );
-        if (version_compare(\Mollie\Api\MollieApiClient::CLIENT_VERSION, '3.0.0', '>=')) {
-            $mollie_payment = $mollie->send(
-                new \Mollie\Api\Http\Requests\GetPaymentRequest(
-                    id: $mollie_payment_id
-                )
-            );
-        } else {
-            $mollie_payment = $mollie->payments->get( $mollie_payment_id );
-        }
+        $mollie_payment = eme_mollie_request(
+            'GET',
+            'payments/' . rawurlencode( $mollie_payment_id ),
+            [],
+            $api_key
+        );
     } catch ( Exception $e ) {
         return 'failed';
     }
-    $payment_id = $mollie_payment->metadata->payment_id;
+    $payment_id = intval( $mollie_payment->metadata->payment_id ?? 0 );
     $payment    = eme_get_payment( $payment_id );
     if ( !$payment ) {
         return 'failed'; // payment doesn't exist, let's quit
     }
     // The payment is paid and isn't refunded or charged back
-    if ( $mollie_payment->isPaid() && ! $mollie_payment->hasRefunds() && ! $mollie_payment->hasChargebacks() ) {
+    $mollie_status = $mollie_payment->status ?? '';
+    if ( $mollie_status === 'paid' && empty( $mollie_payment->_links->refunds ) && empty( $mollie_payment->_links->chargebacks ) ) {
         $expected_cur = eme_payment_currency( $payment );
         $expected_price = eme_payment_gateway_total( eme_get_payment_price( $payment_id ), $expected_cur, $gateway );
         if ( ! eme_payment_currency_matches( $mollie_payment->amount->currency ?? null, $expected_cur ) ) {
@@ -3516,7 +3600,7 @@ function eme_notification_mollie( $mollie_payment_id = 0 ) {
         return 'paid';
     }
     // e.g. SEPA direct debit: accepted but not yet settled, or authorized but not yet captured
-    if ( $mollie_payment->isPending() || $mollie_payment->isAuthorized() ) {
+    if ( $mollie_status === 'pending' || $mollie_status === 'authorized' ) {
         return 'pending';
     }
     return 'failed';
@@ -3531,9 +3615,7 @@ function eme_charge_bancontactwero() {
     $description      = eme_sanitize_request( $_POST['description'] ?? '' );
     $payment          = eme_get_payment( $payment_id );
     if ( empty( $payment ) ) {
-        error_log( "EME $gateway rejected stale payment $payment_id" );
-        wp_safe_redirect( eme_get_events_page() );
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 4, "rejected stale payment $payment_id" );
     }
     if ( $payment['target'] == 'member' ) {
         $bulkId = "members";
@@ -3544,17 +3626,15 @@ function eme_charge_bancontactwero() {
     }
     $api_key = get_option( "eme_{$gateway}_api_key" );
     if ( ! $api_key ) {
-        return;
+        eme_payment_charge_abort( $payment, $gateway, 2, 'payment gateway is not configured' );
     }
 
     $return_link       = eme_payment_return_url( $payment, $gateway );
-    $fail_link         = eme_payment_return_url( $payment, $gateway );
     $notification_link = add_query_arg( [ 'eme_eventAction' => "{$gateway}_notification" ], $events_page_link );
 
     // no cheating (price+cur locked)
     if ( empty($_POST["eme_{$gateway}_nonce"]) || ! wp_verify_nonce( $_POST["eme_{$gateway}_nonce"], "eme_{$gateway}_{$payment_id}_{$price}_{$cur}" ) ) {
-        wp_safe_redirect($fail_link);
-        exit;
+        eme_payment_charge_abort( $payment, $gateway, 3 );
     }
 
     // Recalculate from the current payment, never from the submitted currency.
@@ -3582,18 +3662,18 @@ function eme_charge_bancontactwero() {
             callbackUrl: $notification_link,
             returnUrl: $return_link
         );
-        $url = $bancontactwero_payment->_links->checkout->href;
+        $url = $bancontactwero_payment->_links->checkout->href ?? '';
     } catch ( Exception $e ) {
-        $url = '';
-        print 'BancontactWero API call failed: ' . esc_html( $e->getMessage() );
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call failed: ' . $e->getMessage() );
     }
 
-    if ( ! empty( $url ) ) {
-        // we'll store the payment id already, so when people arrive to the redirecturl before the webhook fired, we can check for it
-        eme_update_payment_pg_pid( $payment['id'], $bancontactwero_payment->paymentId );
-        wp_redirect($url);
-        exit;
+    if ( empty( $url ) ) {
+        eme_payment_charge_abort( $payment, $gateway, 2, 'API call returned no checkout url' );
     }
+    // we'll store the payment id already, so when people arrive to the redirecturl before the webhook fired, we can check for it
+    eme_update_payment_pg_pid( $payment['id'], $bancontactwero_payment->paymentId );
+    wp_redirect($url);
+    exit;
 }
 
 function eme_complete_transaction_bancontactwero( $payment ) {
@@ -3693,23 +3773,15 @@ function eme_refund_booking_mollie( $booking ) {
     if ( ! $api_key ) {
         return;
     }
-    // Avoid loading the Mollie API if it is already loaded by another plugin
-    if ( ! class_exists( 'Mollie\Api\MollieApiClient' ) ) {
-        require_once EME_PLUGIN_DIR . 'payment_gateways/Mollie/vendor/autoload.php';
-    }
+    require_once EME_PLUGIN_DIR . 'payment_gateways/Mollie/mollie-api.php';
 
-    $mollie = new \Mollie\Api\MollieApiClient();
     try {
-        $mollie->setApiKey( $api_key );
-        if (version_compare(\Mollie\Api\MollieApiClient::CLIENT_VERSION, '3.0.0', '>=')) {
-            $mollie_payment = $mollie->send(
-                new \Mollie\Api\Http\Requests\GetPaymentRequest(
-                    id: $booking['pg_pid']
-                )
-            );
-        } else {
-            $mollie_payment = $mollie->payments->get( $booking['pg_pid'] );
-        }
+        $mollie_payment = eme_mollie_request(
+            'GET',
+            'payments/' . rawurlencode( $booking['pg_pid'] ),
+            [],
+            $api_key
+        );
     } catch ( Exception $e ) {
         return false;
     }
@@ -3721,33 +3793,21 @@ function eme_refund_booking_mollie( $booking ) {
         $price = eme_get_total_booking_price( $booking );
         $price = eme_payment_gateway_total( $price, $cur, $booking['pg'] );
         $price = sprintf( '%01.2f', $price );
-        if ( $mollie_payment->canBeRefunded() && $mollie_payment->amountRemaining->currency === $cur && $mollie_payment->amountRemaining->value >= $price ) {
+        // canBeRefunded: status is paid or authorized and amountRemaining is set
+        if ( eme_mollie_can_be_refunded( $mollie_payment ) && $mollie_payment->amountRemaining->currency === $cur && $mollie_payment->amountRemaining->value >= $price) {
             try {
-                if (version_compare(\Mollie\Api\MollieApiClient::CLIENT_VERSION, '3.0.0', '>=')) {
-                    // V3: Use request objects and ->send()
-                    $refund = $mollie->send(
-                        new \Mollie\Api\Http\Requests\CreatePaymentRefundRequest(
-                            paymentId: $mollie_payment->id,
-                            // translators: %1$s is the event name, %2$d is the payment ID
-                            description: sprintf(__( 'Booking refunded for %1$s, payment id %2$d', 'events-made-easy' ),$event['event_name'],$booking['payment_id']),
-                            amount: new \Mollie\Api\Http\Data\Money(
-                                currency: $cur,
-                                value: sprintf('%01.2f', $price)
-                            )
-                        )
-                    );
-                } else {
-                    // V2: Use legacy array-style
-                    //$refund = $mollie_payment->refund([
-                    $refund = $mollie->payments->refund($mollie_payment, [
+                eme_mollie_request(
+                    'POST',
+                    'payments/' . rawurlencode( $mollie_payment->id ) . '/refunds',
+                    [
                         'amount' => [
                             'currency' => $cur,
-                            'value'    => sprintf('%01.2f', $price),
+                            'value'    => sprintf( '%01.2f', $price ),
                         ],
-                        // translators: %1$s is the event name, %2$d is the payment ID
-                        'description' => sprintf(__( 'Booking refunded for %1$s, payment id %2$d', 'events-made-easy' ),$event['event_name'],$booking['payment_id'])
-                    ]);
-                }
+                        'description' => sprintf(__( 'Booking refunded for %1$s, payment id %2$d', 'events-made-easy' ),$event['event_name'],$booking['payment_id']),
+                    ],
+                    $api_key
+                );
                 return true;
             } catch ( Exception $e ) {
                 return false;

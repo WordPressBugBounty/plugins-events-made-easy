@@ -2501,6 +2501,7 @@ function eme_dyndata_people_ajax() {
                 } else {
                     $entered_val = false;
                 }
+                $entered_val = eme_sanitize_request( $entered_val );
 
                 if ( $entered_val === false ) {
                     foreach ( $answers as $answer ) {
@@ -5084,6 +5085,11 @@ function eme_neutralize_template_syntax( $value, $target = 'html' ) {
         $value = preg_replace( '/#(?=(?:_|@|ESC|URL))/', '# ', $value );
     }
     return $value;
+}
+
+// for form field values: always returns a string, arrays/null become ''
+function eme_neutralize_scalar( $value ) {
+    return is_scalar( $value ) ? eme_neutralize_template_syntax( (string) $value ) : '';
 }
 
 function eme_sanitize_placeholder_output( $replacement, $target, $esc_html = false, $neutralize = true ) {

@@ -176,6 +176,8 @@ function eme_add_multibooking_form( $events, $template_id_header = 0, $template_
             $form_html .= "<input type='hidden' name='simple_multibooking' value='1'>";
         } else {
             $form_html .= "<input type='hidden' name='eme_multibooking_tpl_id' value='$template_id_entry'>";
+            $tpl_ids    = join( ',', array_map( 'intval', [ $template_id_header, $template_id_entry, $multiprice_template_id_entry, $template_id_footer ] ) );
+            $form_html .= "<input type='hidden' name='eme_form_tpls' value='$tpl_ids'><input type='hidden' name='eme_form_sig' value='" . wp_hash( "eme_form_tpls $tpl_ids" ) . "'>";
         }
     }
     if ( $eme_register_empty_seats ) {
@@ -1446,24 +1448,6 @@ function eme_multibook_seats( $events, $send_mail, $format, $is_multibooking = 1
             continue;
         }
 
-        // frontend only: the event status must allow this visitor to book and rsvp must be open
-        // (the backend can book outside those limits)
-        if ( ! $eme_is_admin_request ) {
-            if ( ! eme_event_status_bookable_in_frontend( $event ) ) {
-                $form_html .= __( 'Not allowed', 'events-made-easy' );
-                continue;
-            }
-            $rsvp_status = eme_event_rsvp_status( $event );
-            if ( $rsvp_status != 1 ) {
-                if ( $rsvp_status == 0 ) {
-                    $form_html .= eme_translate( get_option( 'eme_rsvp_not_yet_allowed_string' ) );
-                } else {
-                    $form_html .= eme_translate( get_option( 'eme_rsvp_no_longer_allowed_string' ) );
-                }
-                continue;
-            }
-        }
-
         $registration_wp_users_only = $event['registration_wp_users_only'];
         if ( $registration_wp_users_only ) {
             // we should never get here, but be safe anyway
@@ -1472,6 +1456,7 @@ function eme_multibook_seats( $events, $send_mail, $format, $is_multibooking = 1
                 continue;
             }
         }
+
         if ( isset( $_POST['lastname'] ) && isset( $_POST['email'] ) ) {
             $bookerLastName = eme_sanitize_request( $_POST['lastname'] );
             if ( isset( $_POST['firstname'] ) ) {
@@ -1486,20 +1471,45 @@ function eme_multibook_seats( $events, $send_mail, $format, $is_multibooking = 1
             // to be backwards compatible, don't require bookerFirstName here: it can be empty for forms that just use #_NAME
             continue;
         }
-        // a valid invite link for these exact booking details also allows booking for somebody else
-        $invite_allows_booking  = eme_invite_allows_booking_for( $event['event_id'], $bookerLastName, $bookerFirstName, $bookerEmail );
-        $allow_book_for_others  = $allow_book_for_others || $invite_allows_booking;
-
-        // events for wp users only: those who may not book for somebody else can only book for their own person
-        // (or, when they don't have one yet, for a new one that will be linked to their wp user)
-        if ( $registration_wp_users_only && ! $eme_is_admin_request && ! $allow_book_for_others &&
-            ! eme_person_is_own_or_new_for_user( $bookerLastName, $bookerFirstName, $bookerEmail ) ) {
-            $form_html .= __( 'The name and email address you entered do not match your account.', 'events-made-easy' );
-            continue;
-        }
 
         // things we check in the frontend only
         if ( ! $eme_is_admin_request ) {
+            if ( ! eme_event_status_bookable_in_frontend( $event ) ) {
+                $form_html .= __( 'Not allowed', 'events-made-easy' );
+                continue;
+            }
+
+            // a valid invite link for these exact booking details also allows booking for somebody else
+            $invite_allows_booking  = eme_invite_allows_booking_for( $event['event_id'], $bookerLastName, $bookerFirstName, $bookerEmail );
+            $allow_book_for_others  = $allow_book_for_others || $invite_allows_booking;
+
+            // events for wp users only: those who may not book for somebody else can only book for their own person
+            // (or, when they don't have one yet, for a new one that will be linked to their wp user)
+            if ( $registration_wp_users_only && ! $allow_book_for_others &&
+                ! eme_person_is_own_or_new_for_user( $bookerLastName, $bookerFirstName, $bookerEmail ) ) {
+                $form_html .= __( 'The name and email address you entered do not match your account.', 'events-made-easy' );
+                continue;
+            }
+
+            $rsvp_status = eme_event_rsvp_status( $event );
+            if ( $rsvp_status != 1 ) {
+                if ( $rsvp_status == 0 ) {
+                    $form_html .= eme_translate( get_option( 'eme_rsvp_not_yet_allowed_string' ) );
+                } else {
+                    $form_html .= eme_translate( get_option( 'eme_rsvp_no_longer_allowed_string' ) );
+                }
+                continue;
+            }
+
+            $stored_password = $event['event_properties']['rsvp_password'];
+            if ( ! eme_is_empty_string( $stored_password) ) {
+                $submitted_password = isset( $_POST['rsvp_password'] ) && is_string( $_POST['rsvp_password'] ) ? eme_sanitize_request( $_POST['rsvp_password'] ) : '';
+                // Check if password is empty or if passwords don't match
+                if ( empty( $submitted_password ) || ! hash_equals( $stored_password, $submitted_password ) ) {
+                    $form_html .= __( 'Incorrect password given', 'events-made-easy' );
+                    continue;
+                }
+            }
             // an invite-only event isn't just a form-rendering restriction: the booking itself must
             // come from a valid invite link for this event and must be for the invited person
             if ( $event['event_properties']['invite_only'] && ! $invite_allows_booking ) {
@@ -1673,7 +1683,7 @@ function eme_multibook_seats( $events, $send_mail, $format, $is_multibooking = 1
                     }
                 }
             }
-        }
+        } // end checks only in frontend
 
         if ( has_filter( 'eme_eval_booking_filter' ) ) {
             $eval_filter_return = apply_filters( 'eme_eval_booking_filter', $event );
@@ -2247,18 +2257,7 @@ function eme_get_booking_post_answers( $booking, $include_dynamicdata = 1 ) {
                     // to store it, we make it a simple "multi" string using eme_convert_array2multi, so later on when we need to parse the values
                     // (when editing a booking), we can re-convert it to an array with eme_convert_multi2array (see eme_formfields.php)
 
-                    // for extra_charge fields that return an array, verify the values
-                    if ( $formfield['extra_charge'] && eme_is_multifield( $formfield['field_type'] ) ) {
-                        if (!is_array($value)) {
-                            $values  = [ $value ];
-                        } else {
-                            $values  = $value;
-                        }
-                        if ( ! empty( array_diff( $values, eme_convert_multi2array( $formfield['field_values'] ) ) ) ) {
-                            // values found that are not defined: use the max!
-                            $value = max( me_convert_multi2array( $formfield['field_values'] ) );
-                        }
-                    }
+                    $value = eme_check_extra_charge_value( $formfield, $value );
 
                     if ( is_array( $value ) ) {
                         $value = eme_convert_array2multi( $value );
@@ -2312,18 +2311,7 @@ function eme_get_booking_post_answers( $booking, $include_dynamicdata = 1 ) {
                             // to store it, we make it a simple "multi" string using eme_convert_array2multi, so later on when we need to parse the values
                             // (when editing a booking), we can re-convert it to an array with eme_convert_multi2array (see eme_formfields.php)
 
-                            // for extra_charge fields that return an array, verify the values
-                            if ( $formfield['extra_charge'] && eme_is_multifield( $formfield['field_type'] ) ) {
-                                if (!is_array($value)) {
-                                    $values  = [ $value ];
-                                } else {
-                                    $values  = $value;
-                                }
-                                if ( ! empty( array_diff( $values, eme_convert_multi2array( $formfield['field_values'] ) ) ) ) {
-                                    // values found that are not defined: use the max!
-                                    $value = max( me_convert_multi2array( $formfield['field_values'] ) );
-                                }
-                            }
+                            $value = eme_check_extra_charge_value( $formfield, $value );
 
                             if ( is_array( $value ) ) {
                                 $value = eme_convert_array2multi( $value );
@@ -2350,6 +2338,7 @@ function eme_get_booking_post_answers( $booking, $include_dynamicdata = 1 ) {
                                 'grouping_id'   => intval($group_id),
                                 'occurence_id'  => intval($occurence_id),
                                 'eme_grouping'  => intval($group_id),
+                                'dynamic'       => true,
                                 'occurence'     => intval($occurence_id),
                                 'type'          => $type,
                                 'related_id'    => $related_id,
@@ -2375,18 +2364,7 @@ function eme_get_booking_post_answers( $booking, $include_dynamicdata = 1 ) {
                 // to store it, we make it a simple "multi" string using eme_convert_array2multi, so later on when we need to parse the values
                 // (when editing a booking), we can re-convert it to an array with eme_convert_multi2array (see eme_formfields.php)
 
-                // for extra_charge fields that return an array, verify the values
-                if ( $formfield['extra_charge'] && eme_is_multifield( $formfield['field_type'] ) ) {
-                    if (!is_array($value)) {
-                        $values  = [ $value ];
-                    } else {
-                        $values  = $value;
-                    }
-                    if ( ! empty( array_diff( $values, eme_convert_multi2array( $formfield['field_values'] ) ) ) ) {
-                        // values found that are not defined: use the max!
-                        $value = max( me_convert_multi2array( $formfield['field_values'] ) );
-                    }
-                }
+                $value = eme_check_extra_charge_value( $formfield, $value );
 
                 if ( is_array( $value ) ) {
                     $value = eme_convert_array2multi( $value );
@@ -2451,10 +2429,20 @@ function eme_store_booking_answers( $booking, $do_update = 1 ) {
     $booking['booking_id']=$booking_id;
 
     $answer_ids_seen = [];
+    $seen            = [];
+    $allowed         = null;
     $found_answers   = eme_get_booking_post_answers( $booking );
     foreach ( $found_answers as $answer ) {
-        if ( $answer['extra_charge'] && is_numeric( $answer['answer'] ) ) {
-            $extra_charge += $answer['answer'];
+        if ( $answer['extra_charge'] ) {
+            $amount = eme_extra_charge_amount( $answer['answer'] );
+            // a reduction only counts once, and only for a field the visitor was really shown
+            if ( $amount < 0 && ! eme_is_admin_request() ) {
+                $allowed = $allowed ?? eme_allowed_reduction_keys( $booking );
+                if ( ! eme_use_reduction( $answer, $allowed, $seen ) ) {
+                    $amount = 0;
+                }
+            }
+            $extra_charge += $amount;
         }
         if ( $do_update ) {
             $answer_id = eme_get_answerid( $all_answers, $answer['related_id'], $answer['type'], $answer['field_id'], $answer['eme_grouping'], $answer['occurence'] );

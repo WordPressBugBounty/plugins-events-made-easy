@@ -1119,11 +1119,14 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
     $member        = [];
     $payment_id    = 0;
     $membership_id = 0;
+    $membership    = [];
     $transfer      = 0;
     $ok            = 0;
     if ( ! empty( $_POST['membership_id'] ) ) {
         $membership_id = intval( $_POST['membership_id'] );
-    } else {
+        $membership    = eme_get_membership( $membership_id );
+    }
+    if ( empty( $membership) ) {
         $res = [
             0 => __( 'No valid membership selected!', 'events-made-easy' ),
             1 => 0,
@@ -1138,6 +1141,14 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
         if ( ! empty( $_POST['transferto_membershipid'] ) ) {
             $orig_membership_id = $membership_id;
             $membership_id      = intval( $_POST['transferto_membershipid'] );
+            $membership         = eme_get_membership( $membership_id );
+            if ( empty( $membership ) ) {
+                return [
+                    0 => __( 'No valid membership selected!', 'events-made-easy' ),
+                    1 => 0,
+                    2 => 0
+                ];
+            }
             // move all data from the original membership in $_POST to the new membership id too, so other membership code (like eme_store_member_answers) can work as expected with the new membership id
             foreach ( array_keys($_POST) as $key ) {
                 $key = eme_sanitize_request( $key );
@@ -1164,12 +1175,10 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
         }
         if ($_POST['status'] != EME_MEMBER_STATUS_EXPIRED) {
             if ( $transfer && ! eme_is_date( $post_start_date ) && eme_is_empty_date( $post_end_date ) ) {
-                $membership         = eme_get_membership( $membership_id );
                 $member['end_date'] = eme_get_next_end_date( $membership, $post_start_date );
             } elseif ( eme_is_date( $post_end_date ) ) {
                 $member['end_date'] = $post_end_date;
             } elseif ( eme_is_date( $post_start_date ) ) {
-                $membership         = eme_get_membership( $membership_id );
                 $member['end_date'] = eme_get_next_end_date( $membership, $post_start_date );
             }
         } else {
@@ -1215,6 +1224,13 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                     return $res;
                 }
                 $related_member = eme_get_member( $member['related_member_id'] );
+                if ( empty( $related_member ) ) {
+                    return [
+                        0 => __( 'No such member', 'events-made-easy' ),
+                        1 => 0,
+                        2 => 0
+                    ];
+                }
                 // if the related member is also already related to someone else: stop here
                 if ( ! empty( $related_member['related_member_id'] ) ) {
                     $res = [
@@ -1227,7 +1243,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                 $membership_id        = $related_member['membership_id'];
                 $member['start_date'] = $related_member['start_date'];
                 $member['end_date']   = $related_member['end_date'];
-                if ( eme_is_empty_date( $member['payment_date'] ) ) {
+                if ( eme_is_empty_date( $member['payment_date'] ?? '' ) ) {
                     $member['payment_date'] = $related_member['payment_date'];
                 }
                 $member['paid']             = $related_member['paid'];
@@ -1414,28 +1430,34 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                         // now for the familymembers, we need to do this before we send out the newMember mail, otherwise the info
                         // concerning related family members (#_FAMILYCOUNT and #_FAMILYMEMBERS) is not correctly replaced
                         $fields_to_copy          = [ 'start_date', 'end_date', 'paid', 'payment_date', 'status', 'status_automatic', 'reminder', 'reminder_date', 'pg', 'pg_pid' ];
-                        if ( isset( $_POST['familymember'] ) ) {
+                        if ( ! empty( $membership['properties']['family_membership'] ) && ! empty( $_POST['familymember'] ) ) {
                             foreach ( wp_unslash( $_POST['familymember'] ) as $familymember ) {
-                                $familymember = eme_sanitize_request($familymember);
+                                $familymember           = eme_sanitize_request( $familymember );
                                 $familymember_person_id = eme_add_familymember_from_frontend( $person_id, $familymember );
+                                // an array means validation failed, empty means the person could not be saved
+                                if ( is_array( $familymember_person_id ) || empty( $familymember_person_id ) ) {
+                                    continue;
+                                }
                                 $familymember_id = eme_is_member( $familymember_person_id, $membership_id );
+                                // only the backend may move an existing membership into a family: the frontend
+                                // caller only knows a name and email, that does not prove he may change it
+                                if ( $familymember_id && ! $eme_is_admin_request ) {
+                                    continue;
+                                }
+                                // never take member columns from the submitted data, only the custom field answers
+                                $family_row = array_filter( $familymember, fn( $key ) => preg_match( '/^FIELD\d+$/', $key ), ARRAY_FILTER_USE_KEY );
+                                $family_row['related_member_id'] = $member_id;
+                                foreach ( $fields_to_copy as $field_to_copy ) {
+                                    $family_row[ $field_to_copy ] = $member[ $field_to_copy ];
+                                }
                                 if ( $familymember_id ) {
-                                    $familymember['member_id']         = $familymember_id;
-                                    $familymember['related_member_id'] = $member_id;
-                                    foreach ( $fields_to_copy as $field_to_copy ) {
-                                        $familymember[ $field_to_copy ] = $member[ $field_to_copy ];
-                                    }
                                     // just to be sure, the next 2 fields only need to be present for the master account, not family members
-                                    $familymember['payment_id'] = 0;
-                                    $familymember['unique_nbr'] = '';
-                                    eme_db_update_member( $familymember_id, $familymember, $membership );
+                                    $family_row['payment_id'] = 0;
+                                    $family_row['unique_nbr'] = '';
+                                    eme_db_update_member( $familymember_id, $family_row, $membership );
                                 } else {
-                                    $familymember['person_id']         = $familymember_person_id;
-                                    $familymember['related_member_id'] = $member_id;
-                                    foreach ( $fields_to_copy as $field_to_copy ) {
-                                        $familymember[ $field_to_copy ] = $member[ $field_to_copy ];
-                                    }
-                                    eme_db_insert_member( $familymember, $membership );
+                                    $family_row['person_id'] = $familymember_person_id;
+                                    eme_db_insert_member( $family_row, $membership );
                                 }
                             }
                         }
@@ -1555,13 +1577,6 @@ function eme_check_member_allowed_to_pay( $member, $membership ) {
     }
 
     return '';
-}
-
-function eme_membership_exists( $id ) {
-    global $wpdb;
-    $table = EME_DB_PREFIX . EME_MEMBERSHIPS_TBNAME;
-    $prepared_sql = $wpdb->prepare( "SELECT COUNT(*) FROM $table WHERE membership_id=%d", $id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-    return $wpdb->get_var( $prepared_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 }
 
 function eme_memberships_exists( $ids_arr ) {
@@ -3932,8 +3947,7 @@ function eme_dyndata_familymember_ajax() {
     for ( $i = 1;$i <= $count;$i++ ) {
         $form_html .= eme_replace_membership_familyformfields_placeholders( $format, $i );
     }
-    echo wp_json_encode( [ 'Result' => do_shortcode( $form_html ) ] );
-    wp_die();
+    wp_send_json_success( [ 'html' => do_shortcode( $form_html ) ] );
 }
 
 add_action( 'wp_ajax_eme_dyndata_member', 'eme_dyndata_member_ajax' );
@@ -4000,8 +4014,7 @@ function eme_dyndata_member_ajax() {
             }
         }
     }
-    echo wp_json_encode( [ 'Result' => do_shortcode( $form_html ) ] );
-    wp_die();
+    wp_send_json_success( [ 'html' => do_shortcode( $form_html ) ] );
 }
 
 function eme_get_member_post_answers( $member, $include_dynamicdata = 1, $original_post_memberdata=[] ) {
@@ -4164,6 +4177,7 @@ function eme_get_member_post_answers( $member, $include_dynamicdata = 1, $origin
     return $answers;
 }
 
+// Backwards compatibility wrapper for eme_store_member_answers()
 function eme_member_answers( $member, $membership, $do_update = 1 ) {
     return eme_store_member_answers( $member, $do_update );
 }
@@ -4770,14 +4784,6 @@ function eme_member_set_status( $member_id, $status ) {
         do_action( 'eme_member_status_change_action', $member_id, $status );
     }
     return $res;
-}
-
-function eme_member_get_status( $member_id ) {
-    global $wpdb;
-    $table = EME_DB_PREFIX . EME_MEMBERS_TBNAME;
-
-    $prepared_sql = $wpdb->prepare( "SELECT status FROM $table WHERE member_id=%d", $member_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-    return $wpdb->get_var( $prepared_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 }
 
 function eme_stop_member( $member_id ) {
@@ -5465,36 +5471,18 @@ function eme_add_member_ajax() {
     eme_mark_frontend_request();
     if ( ! isset( $_POST['honeypot_check'] ) || ! empty( $_POST['honeypot_check'] ) ) {
         $form_html = __( "Bot detected. If you believe you've received this message in error please contact the site owner.", 'events-made-easy' );
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( ! isset( $_POST['eme_frontend_nonce'] ) || 
         ! wp_verify_nonce( eme_sanitize_request($_POST['eme_frontend_nonce']), 'eme_frontend') ) {
         $form_html = __( "Form tampering detected. If you believe you've received this message in error please contact the site owner.", 'events-made-easy' );
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( ! isset( $_POST['membership_id'] ) ) {
         $form_html = __( 'No membership selected', 'events-made-easy' );
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     } else {
         $membership = eme_get_membership( intval( $_POST['membership_id'] ) );
     }
@@ -5508,13 +5496,7 @@ function eme_add_member_ajax() {
     if ( ! empty( $dcodes_entered ) ) {
         if ( ! $tmp_member['discount'] || empty( $dcodes_used ) || count( $dcodes_used ) != count( $dcodes_entered ) ) {
             $result = __( 'You did not enter a valid discount code', 'events-made-easy' );
-            echo wp_json_encode(
-                [
-                    'Result'      => 'NOK',
-                    'htmlmessage' => $result,
-                ]
-            );
-            wp_die();
+            wp_send_json_error( $result );
         }
     }
 
@@ -5553,13 +5535,7 @@ function eme_add_member_ajax() {
         if ( $total_price > 0 ) {
             if ( $pg_count == 1 && get_option( 'eme_pg_submit_immediately' ) ) {
                 $payment_form = eme_payment_form( $payment_id );
-                echo wp_json_encode(
-                    [
-                        'Result'      => 'OK',
-                        'htmlmessage' => $form_result_message,
-                        'paymentform' => $payment_form,
-                    ]
-                );
+                wp_send_json_success( [ 'Message' => $form_result_message, 'paymentform' => $payment_form ] );
             } elseif ( get_option( 'eme_payment_redirect' ) ) {
                 $payment      = eme_get_payment( $payment_id );
                 $payment_url  = eme_payment_url( $payment );
@@ -5569,49 +5545,21 @@ function eme_add_member_ajax() {
                     $redirect_msg         = str_replace( '#_PAYMENT_URL', $payment_url, $redirect_msg );
                     $form_result_message .= '<br>' . $redirect_msg;
                 }
-                echo wp_json_encode(
-                    [
-                        'Result'          => 'OK',
-                        'htmlmessage'     => $form_result_message,
-                        'waitperiod'      => $waitperiod,
-                        'redirect'        => $payment_url,
-                    ]
-                );
+                wp_send_json_success( [ 'Message' => $form_result_message, 'waitperiod' => $waitperiod, 'redirect' => $payment_url ] );
             } else {
                 $payment_form = eme_payment_form( $payment_id );
-                echo wp_json_encode(
-                    [
-                        'Result'      => 'OK',
-                        'htmlmessage' => $form_result_message,
-                        'paymentform' => $payment_form,
-                    ]
-                );
+                wp_send_json_success( [ 'Message' => $form_result_message, 'paymentform' => $payment_form ] );
             }
         } else {
             // price=0
-            echo wp_json_encode(
-                [
-                    'Result'      => 'OK',
-                    'htmlmessage' => $form_result_message,
-                ]
-            );
+            wp_send_json_success( $form_result_message );
         }
     } elseif ( $member_id || $payment_id ) {
         eme_captcha_remove( $captcha_res );
-        echo wp_json_encode(
-            [
-                'Result'      => 'OK',
-                'htmlmessage' => $form_result_message,
-            ]
-        );
+        wp_send_json_success( $form_result_message );
     } else {
         // failed
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_result_message,
-            ]
-        );
+        wp_send_json_error( $form_result_message );
     }
     wp_die();
 }
@@ -6970,16 +6918,12 @@ function eme_ajax_memberships_list() {
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
     header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
-        $ajaxResult['Result']      = 'ERROR';
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) );
-        print wp_json_encode( $ajaxResult );
-        wp_die();
+        wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
     $status_active = EME_MEMBER_STATUS_ACTIVE;
     $status_grace  = EME_MEMBER_STATUS_GRACE;
     $table         = EME_DB_PREFIX . EME_MEMBERSHIPS_TBNAME;
     $members_table = EME_DB_PREFIX . EME_MEMBERS_TBNAME;
-    $ajaxResult    = [];
 
     $formfields = eme_get_formfields( '', 'memberships' );
     $membership_status_array = eme_membership_status();
@@ -7082,11 +7026,7 @@ function eme_ajax_memberships_list() {
 
         $records[] = $record;
     }
-    $ajaxResult['Result']           = 'OK';
-    $ajaxResult['Records']          = $records;
-    $ajaxResult['TotalRecordCount'] = $recordCount;
-    print wp_json_encode( $ajaxResult );
-    wp_die();
+    wp_send_json_success( [ 'Records' => $records, 'TotalRecordCount' => $recordCount ] );
 }
 
 function eme_ajax_members_list( ) {
@@ -7095,13 +7035,9 @@ function eme_ajax_members_list( ) {
     header( 'Content-type: application/json; charset=utf-8' );
     $eme_member_status_array = eme_member_status_array();
     $pgs                     = eme_payment_gateways();
-    $ajaxResult              = [];
 
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
-        $ajaxResult['Result']      = 'ERROR';
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) );
-        print wp_json_encode( $ajaxResult );
-        wp_die();
+        wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
 
     $search_terms = eme_json_decode_safe(eme_sanitize_request($_POST));
@@ -7226,11 +7162,7 @@ function eme_ajax_members_list( ) {
         }
         $records[] = $record;
     }
-    $ajaxResult['Result']           = 'OK';
-    $ajaxResult['Records']          = $records;
-    $ajaxResult['TotalRecordCount'] = $recordCount;
-    print wp_json_encode( $ajaxResult );
-    wp_die();
+    wp_send_json_success( [ 'Records' => $records, 'TotalRecordCount' => $recordCount ] );
 }
 
 function eme_ajax_members_snapselect() {
@@ -7239,8 +7171,7 @@ function eme_ajax_members_snapselect() {
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
     header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
-        print wp_json_encode( [ 'Result' => 'ERROR', 'htmlmessage' => eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) ] );
-        wp_die();
+        wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
 
     $people_table      = EME_DB_PREFIX . EME_PEOPLE_TBNAME;
@@ -7299,15 +7230,13 @@ function eme_ajax_store_members_query() {
         $group['search_terms'] = eme_json_encode_safe( $search_terms );
         $new_group_id = eme_db_insert_group($group);
         if ($new_group_id) {
-            $fTableResult['htmlmessage'] = eme_message_ok_div( __( 'Dynamic group added', 'events-made-easy' ) );
+            wp_send_json_success( eme_message_ok_div( __( 'Dynamic group added', 'events-made-easy' ) ) );
         } else {
-            $fTableResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem adding the group', 'events-made-easy' ) );
+            wp_send_json_error( eme_message_error_div( __( 'There was a problem adding the group', 'events-made-easy' ) ) );
         }
     } else {
-        $fTableResult['htmlmessage'] = eme_message_error_div( __( 'Please enter a name for the group', 'events-made-easy' ) );
+        wp_send_json_error( eme_message_error_div( __( 'Please enter a name for the group', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $fTableResult );
-    wp_die();
 }
 
 function eme_ajax_manage_members() {
@@ -7320,10 +7249,7 @@ function eme_ajax_manage_members() {
         $ids     = eme_sanitize_request($_POST['member_id']);
         $ids_arr = explode( ',', $ids );
         if ( ! eme_is_integer_array( $ids_arr ) || ! current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
-            $fTableResult['Result']      = 'ERROR';
-            $fTableResult['htmlmessage'] = eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) );
-            print wp_json_encode( $fTableResult );
-            wp_die();
+            wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
         }
 
         switch ( $do_action ) {
@@ -7362,11 +7288,7 @@ function eme_ajax_manage_members() {
             if ( $template_id_subject && $template_id ) {
                 eme_ajax_action_send_member_mails( $ids_arr, $template_id_subject, $template_id );
             } else {
-                $ajaxResult                = [];
-                $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Content of subject or body was empty, no mail has been sent.', 'events-made-easy' ) );
-                $ajaxResult['Result']      = 'ERROR';
-                print wp_json_encode( $ajaxResult );
-                wp_die();
+                wp_send_json_error( eme_message_error_div( __( 'Content of subject or body was empty, no mail has been sent.', 'events-made-easy' ) ) );
             }
             break;
         case 'pdf':
@@ -7391,7 +7313,6 @@ function eme_ajax_manage_members() {
 }
 
 function eme_ajax_manage_memberships() {
-    $ajaxResult = [];
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
     header( 'Content-type: application/json; charset=utf-8' );
     if ( isset( $_POST['do_action'] ) ) {
@@ -7402,24 +7323,17 @@ function eme_ajax_manage_memberships() {
         // no ids is only valid for the statistics: that means all memberships
         $ids_ok  = ( $ids === '' ) ? ( $do_action == 'showMembershipStats' ) : eme_is_integer_array( $ids_arr );
         if ( ! $ids_ok || ! current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
-            $ajaxResult['Result']      = 'ERROR';
-            $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) );
-            print wp_json_encode( $ajaxResult );
-            wp_die();
+            wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
         }
         switch ( $do_action ) {
         case 'showMembershipStats':
-            $ajaxResult['Result']      = 'OK';
-            $ajaxResult['htmlmessage'] = eme_get_membership_stats( $ids );
-            print wp_json_encode( $ajaxResult );
+            wp_send_json_success( eme_get_membership_stats( $ids ) );
             break;
         case 'deleteMemberships':
             foreach ( $ids_arr as $membership_id ) {
                 eme_delete_membership( $membership_id );
             }
-            $ajaxResult['Result']      = 'OK';
-            $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'Memberships deleted.', 'events-made-easy' ) );
-            print wp_json_encode( $ajaxResult );
+            wp_send_json_success( eme_message_ok_div( __( 'Memberships deleted.', 'events-made-easy' ) ) );
             break;
         }
     }
@@ -7431,11 +7345,8 @@ function eme_ajax_action_send_member_mails( $ids_arr, $subject_template_id, $bod
     $mail_text_html = get_option( 'eme_mail_send_html' ) ? 'html' : 'text';
     $subject        = eme_get_template_format_plain( $subject_template_id );
     $body           = eme_get_template_format_plain( $body_template_id );
-    $ajaxResult     = [];
     if ( eme_is_empty_string( $subject ) || eme_is_empty_string( $body ) ) {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Content of subject or body was empty, no mail has been sent.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
-        print wp_json_encode( $ajaxResult );
+        wp_send_json_error( eme_message_error_div( __( 'Content of subject or body was empty, no mail has been sent.', 'events-made-easy' ) ) );
         return;
     }
     foreach ( $ids_arr as $member_id ) {
@@ -7455,15 +7366,11 @@ function eme_ajax_action_send_member_mails( $ids_arr, $subject_template_id, $bod
             }
         }
     }
-    $ajaxResult = [];
     if ( $mail_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The mail has been sent.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The mail has been sent.', 'events-made-easy' ) ) );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_delete_members( $ids_arr, $trash_person = 0 ) {
@@ -7473,19 +7380,14 @@ function eme_ajax_action_delete_members( $ids_arr, $trash_person = 0 ) {
         if ( ! empty( $person_ids ) ) {
             eme_ajax_action_trash_people( join( ',', $person_ids ) );
         } else {
-            $ajaxResult['Result']      = 'ERROR';
-            $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'No corresponding persons found.', 'events-made-easy' ) );
-            print wp_json_encode( $ajaxResult );
+            wp_send_json_error( eme_message_error_div( __( 'No corresponding persons found.', 'events-made-easy' ) ) );
         }
     } else {
-        $ajaxResult = [];
         foreach ( $ids_arr as $member_id ) {
             // we set the second param to 1, in which case emails will be sent for deleting members
             eme_delete_member( $member_id, 1 );
         }
-        $ajaxResult['Result']      = 'OK';
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'Members deleted.', 'events-made-easy' ) );
-        print wp_json_encode( $ajaxResult );
+        wp_send_json_success( eme_message_ok_div( __( 'Members deleted.', 'events-made-easy' ) ) );
     }
 }
 
@@ -7508,18 +7410,16 @@ function eme_ajax_action_set_member_unpaid( $ids_arr, $action, $send_mail ) {
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( $mails_ok && $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_resend_paid_member( $ids_arr, $action ) {
@@ -7534,22 +7434,18 @@ function eme_ajax_action_resend_paid_member( $ids_arr, $action ) {
             }
         }
     }
-    $ajaxResult = [];
     if ( $mails_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 add_action( 'wp_ajax_eme_delete_dyndata_occurence', 'eme_delete_dyndata_occurence_ajax' );
 function eme_delete_dyndata_occurence_ajax() {
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
     if ( ! current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
-        wp_send_json( [ 'Result' => 'ERROR', 'htmlmessage' => eme_message_error_div( __( 'No permission', 'events-made-easy' ) ) ] );
+        wp_send_json_error( eme_message_error_div( __( 'No permission', 'events-made-easy' ) ) );
     }
 
     global $wpdb;
@@ -7560,7 +7456,7 @@ function eme_delete_dyndata_occurence_ajax() {
     $occurence = intval( $_POST['occurence'] ?? 0 );
 
     if ( ! $member_id || ! $grouping ) {
-        wp_send_json( [ 'Result' => 'ERROR', 'htmlmessage' => eme_message_error_div( __( 'Invalid parameters', 'events-made-easy' ) ) ] );
+        wp_send_json_error( eme_message_error_div( __( 'Invalid parameters', 'events-made-easy' ) ) );
     }
 
     // 1. Delete all answers for this (member, grouping, occurence)
@@ -7579,7 +7475,7 @@ function eme_delete_dyndata_occurence_ajax() {
     );
 
     wp_cache_delete( "eme_member $member_id" );
-    wp_send_json( [ 'Result' => 'OK', 'htmlmessage' => eme_message_ok_div( __( 'Occurrence deleted and remaining occurrences renumbered.', 'events-made-easy' ) ) ] );
+    wp_send_json_success( eme_message_ok_div( __( 'Occurrence deleted and remaining occurrences renumbered.', 'events-made-easy' ) ) );
 }
 
 function eme_accept_member_payment( $payment_id, $pg = '', $pg_pid = '' ) {
@@ -7640,10 +7536,7 @@ function eme_ajax_action_payment_membership( $ids_arr, $send_mail ) {
         eme_mark_payment_paid( $member['payment_id'], 0 );
     }
 
-    $ajaxResult                = [];
-    $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-    $ajaxResult['Result']      = 'OK';
-    print wp_json_encode( $ajaxResult );
+    wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
 }
 
 function eme_ajax_action_stop_membership( $ids_arr, $action, $send_mail ) {
@@ -7670,18 +7563,16 @@ function eme_ajax_action_stop_membership( $ids_arr, $action, $send_mail ) {
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( $mails_ok && $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_resend_pending_member( $ids_arr, $action ) {
@@ -7695,15 +7586,11 @@ function eme_ajax_action_resend_pending_member( $ids_arr, $action ) {
             }
         }
     }
-    $ajaxResult = [];
     if ( $mails_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_resend_member_reminders( $ids_arr ) {
@@ -7713,10 +7600,7 @@ function eme_ajax_action_resend_member_reminders( $ids_arr ) {
             eme_member_send_expiration_reminder( $member_id );
         }
     }
-    $ajaxResult                = [];
-    $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-    $ajaxResult['Result']      = 'OK';
-    print wp_json_encode( $ajaxResult );
+    wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
 }
 
 function eme_generate_member_pdf( $member, $membership, $template_id ) {
@@ -7961,77 +7845,6 @@ function eme_membership_store_answers( $membership_id ) {
         }
     }
     wp_cache_delete( "eme_membership_cf $membership_id" );
-}
-
-function eme_get_cf_membership_ids( $val, $field_id, $is_multi = 0 ) {
-    global $wpdb;
-
-    // Sanitize input
-    $field_id = absint( $field_id );
-    $val      = eme_kses( $val );
-    $is_multi = absint( $is_multi );
-
-    // Ensure val is an array for consistent processing
-    if ( ! is_array( $val ) ) {
-        $val = [ $val ];
-    }
-
-    // Filter out empty values
-    $val = array_filter( $val, static function ( $v ) {
-        return ! empty( $v );
-    });
-
-    if ( empty( $val ) ) {
-        return [];
-    }
-
-    $table = $wpdb->prefix . 'eme_answers';
-
-    // Build the query using proper prepared statements
-    $base_query = "SELECT DISTINCT related_id FROM {$table} WHERE field_id = %d AND type = %s";
-    $query_vars = [ $field_id, 'membership' ];
-
-    // Build WHERE conditions for answer values
-    if ( $is_multi ) {
-        // For multi-value fields, use REGEXP to match values separated by pipe characters
-        $conditions   = [];
-        $regex_values = [];
-
-        foreach ( $val as $search_val ) {
-            // Sanitize each value for use in regex
-            $sanitized_val = preg_quote( $search_val, '/' );
-            // Match value at start, middle, or end of pipe-separated string
-            $regex_values[] = '(^' . $sanitized_val . '(\\||$)|\\|' . $sanitized_val . '(\\||$))';
-        }
-
-        if ( ! empty( $regex_values ) ) {
-            $regex_pattern = implode( '|', $regex_values );
-            $base_query   .= ' AND answer REGEXP %s';
-            $query_vars[]  = $regex_pattern;
-        }
-    } else {
-        // For single-value fields, use LIKE for substring matching
-        $like_conditions = [];
-        foreach ( $val as $search_val ) {
-            $like_conditions[] = $wpdb->prepare( 'answer LIKE %s', '%' . $wpdb->esc_like( $search_val ) . '%' );
-        }
-
-        if ( ! empty( $like_conditions ) ) {
-            $base_query .= ' AND (' . implode( ' OR ', $like_conditions ) . ')';
-        }
-    }
-
-    // Execute the query
-    if ( $is_multi ) {
-        // For regex patterns, we need to build the full query manually since REGEXP can't use %s placeholders
-        $prepared_sql = $wpdb->prepare( $base_query, ...$query_vars ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-    } else {
-        $prepared_sql = $base_query;
-        // Build query variables array and prepare the statement
-        $prepared_sql = $wpdb->prepare( $prepared_sql, ...$query_vars ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-    }
-
-    return $wpdb->get_col( $prepared_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 }
 
 function eme_get_membership_cf_answers_groupingids( $membership_id ) {

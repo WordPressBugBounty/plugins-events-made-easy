@@ -866,37 +866,16 @@ function eme_add_bookings_ajax() {
     // check for spammers as early as possible
     if ( ! isset( $_POST['honeypot_check'] ) || ! empty( $_POST['honeypot_check'] ) ) {
         $form_html = __( "Bot detected. If you believe you've received this message in error please contact the site owner.", 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( ! isset( $_POST['eme_frontend_nonce'] ) || ! wp_verify_nonce( eme_sanitize_request($_POST['eme_frontend_nonce']), 'eme_frontend' ) ) {
         $form_html = __( "Form tampering detected. If you believe you've received this message in error please contact the site owner.", 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
     if ( empty( $_POST['eme_event_ids'] ) ) {
         $form_html = __( 'Please select at least one event.', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     $events = [];
@@ -905,14 +884,7 @@ function eme_add_bookings_ajax() {
     }
     if ( empty( $events ) ) {
         $form_html = __( 'Please select at least one event.', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     // check membership requirement
@@ -959,14 +931,7 @@ function eme_add_bookings_ajax() {
 
     if ( $memberships_failed == 1 ) {
         $form_html = __( 'No valid membership found.', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     $event       = $events[0];
@@ -1050,25 +1015,10 @@ function eme_add_bookings_ajax() {
                 $message              = get_option( 'eme_payment_booking_on_waitinglist_format' );
                 $message              = eme_replace_booking_placeholders( $message, $event, $booking, $is_multi );
                 $form_result_message .= '<br>' . $message;
-                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-                echo wp_json_encode(
-                    [
-                        'Result'      => 'OK',
-                        'keep_form'   => 0,
-                        'htmlmessage' => $form_result_message,
-                    ]
-                );
+                wp_send_json_success( [ 'keep_form' => 0, 'Message' => $form_result_message ] );
             } elseif ( $pg_count == 1 && get_option( 'eme_pg_submit_immediately' ) ) {
                 $payment_form = eme_payment_form( $payment_id );
-                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-                echo wp_json_encode(
-                    [
-                        'Result'      => 'OK',
-                        'keep_form'   => 0,
-                        'htmlmessage' => $form_result_message,
-                        'paymentform' => $payment_form,
-                    ]
-                );
+                wp_send_json_success( [ 'keep_form' => 0, 'Message' => $form_result_message, 'paymentform' => $payment_form ] );
             } elseif ( get_option( 'eme_payment_redirect' ) ) {
                 $payment      = eme_get_payment( $payment_id );
                 $payment_url  = eme_payment_url( $payment );
@@ -1078,27 +1028,10 @@ function eme_add_bookings_ajax() {
                     $redirect_msg         = str_replace( '#_PAYMENT_URL', $payment_url, $redirect_msg );
                     $form_result_message .= '<br>' . $redirect_msg;
                 }
-                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-                echo wp_json_encode(
-                    [
-                        'Result'          => 'OK',
-                        'keep_form'       => 0,
-                        'htmlmessage'     => $form_result_message,
-                        'waitperiod'      => $waitperiod,
-                        'redirect'        => $payment_url,
-                    ]
-                );
+                wp_send_json_success( [ 'keep_form' => 0, 'Message' => $form_result_message, 'waitperiod' => $waitperiod, 'redirect' => $payment_url ] );
             } else {
                 $payment_form = eme_payment_form( $payment_id );
-                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-                echo wp_json_encode(
-                    [
-                        'Result'      => 'OK',
-                        'keep_form'   => 0,
-                        'htmlmessage' => $form_result_message,
-                        'paymentform' => $payment_form,
-                    ]
-                );
+                wp_send_json_success( [ 'keep_form' => 0, 'Message' => $form_result_message, 'paymentform' => $payment_form ] );
             }
         } else {
             // price=0, so set it to paid, autoapprove etc ...
@@ -1110,23 +1043,9 @@ function eme_add_bookings_ajax() {
                 $only_if_not_registered = 0;
             }
             if ( ! $only_if_not_registered && get_option( 'eme_rsvp_show_form_after_booking' ) ) {
-                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-                echo wp_json_encode(
-                    [
-                        'Result'      => 'OK',
-                        'keep_form'   => 1,
-                        'htmlmessage' => $form_result_message,
-                    ]
-                );
+                wp_send_json_success( [ 'keep_form' => 1, 'Message' => $form_result_message ] );
             } else {
-                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-                echo wp_json_encode(
-                    [
-                        'Result'      => 'OK',
-                        'keep_form'   => 0,
-                        'htmlmessage' => $form_result_message,
-                    ]
-                );
+                wp_send_json_success( [ 'keep_form' => 0, 'Message' => $form_result_message ] );
             }
         }
     } elseif ( $payment_id ) {
@@ -1141,33 +1060,13 @@ function eme_add_bookings_ajax() {
             $only_if_not_registered = 0;
         }
         if ( ! $only_if_not_registered && get_option( 'eme_rsvp_show_form_after_booking' ) ) {
-            // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-            echo wp_json_encode(
-                [
-                    'Result'      => 'OK',
-                    'keep_form'   => 1,
-                    'htmlmessage' => $form_result_message,
-                ]
-            );
+            wp_send_json_success( [ 'keep_form' => 1, 'Message' => $form_result_message ] );
         } else {
-            // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-            echo wp_json_encode(
-                [
-                    'Result'      => 'OK',
-                    'keep_form'   => 0,
-                    'htmlmessage' => $form_result_message,
-                ]
-            );
+            wp_send_json_success( [ 'keep_form' => 0, 'Message' => $form_result_message ] );
         }
     } else {
         // booking failed
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_result_message,
-            ]
-        );
+        wp_send_json_error( $form_result_message );
     }
     wp_die();
 }
@@ -1178,112 +1077,49 @@ function eme_cancel_bookings_ajax() {
     // check for spammers as early as possible
     if ( ! isset( $_POST['honeypot_check'] ) || ! empty( $_POST['honeypot_check'] ) ) {
         $form_html = __( "Bot detected. If you believe you've received this message in error please contact the site owner.", 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( ! isset( $_POST['eme_frontend_nonce'] ) || ! wp_verify_nonce( eme_sanitize_request($_POST['eme_frontend_nonce']), 'eme_frontend' ) ) {
         $form_html = __( "Form tampering detected. If you believe you've received this message in error please contact the site owner.", 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( !is_user_logged_in() ) {
         $form_html = __( 'You need to be logged in in order to be able to cancel all your bookings for this event.', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     $event_id = intval( $_POST['event_id'] );
     if ( ! $event_id ) {
         $form_html = __( 'No event id detected', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     $event = eme_get_event( $event_id );
     if ( empty( $event ) ) {
         $form_html = __( 'No event id detected', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( ! eme_is_event_rsvp_allowed( $event ) ) {
         $form_html = __( 'RSVP is not active for this event.', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( $event['event_status'] == EME_EVENT_STATUS_TRASH ) {
         $form_html = __( 'Not allowed', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( ! eme_is_event_cancelrsvp_allowed( $event ) ) {
         $form_html = __( 'Cancelling an RSVP is not allowed for this event.', 'events-made-easy' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     if ( eme_is_event_cancelrsvp_ended( $event ) ) {
         $form_html = get_option( 'eme_rsvp_cancel_no_longer_allowed_string' );
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-        echo wp_json_encode(
-            [
-                'Result'      => 'NOK',
-                'htmlmessage' => $form_html,
-            ]
-        );
-        wp_die();
+        wp_send_json_error( $form_html );
     }
 
     // now the captcha
@@ -1318,14 +1154,7 @@ function eme_cancel_bookings_ajax() {
     if ( $event['event_properties']['selected_captcha'] == "captcha" ) {
         eme_captcha_remove ( $captcha_res );
     }
-    // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_json_encode() returns safe JSON
-    echo wp_json_encode(
-        [
-            'Result'      => 'OK',
-            'htmlmessage' => $form_html,
-        ]
-    );
-    wp_die();
+    wp_send_json_success( $form_html );
 }
 
 function eme_multiseats_violate( $counts, $limits, $below = false ) {
@@ -1921,14 +1750,6 @@ function eme_get_booking( $booking_id ) {
     return $booking;
 }
 
-function eme_get_event_price( $event_id ) {
-    global $wpdb;
-    $events_table = EME_DB_PREFIX . EME_EVENTS_TBNAME;
-    $prepared_sql = $wpdb->prepare( "SELECT price FROM $events_table WHERE event_id = %d", $event_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-    $result       = $wpdb->get_var( $prepared_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-    return $result;
-}
-
 function eme_get_bookings_by_wp_id( $wp_id, $scope, $rsvp_status = 0, $paid_status = 0 ) {
     global $wpdb;
     $events_table    = EME_DB_PREFIX . EME_EVENTS_TBNAME;
@@ -2030,6 +1851,7 @@ function eme_get_bookings_by_person_id( $person_id, $scope, $rsvp_status = 0, $p
     return $bookings;
 }
 
+// Backwards compatibility wrapper for eme_get_booking_ids_by_person_event_id()
 function eme_get_booking_by_person_event_id( $person_id, $event_id ) {
     return eme_get_booking_ids_by_person_event_id( $person_id, $event_id );
 }
@@ -2165,13 +1987,6 @@ function eme_get_event_by_booking_id( $booking_id ) {
         $event = eme_get_event( $event_id );
     }
     return $event;
-}
-
-function eme_get_event_ids_by_booker_id( $person_id ) {
-    global $wpdb;
-    $bookings_table = EME_DB_PREFIX . EME_BOOKINGS_TBNAME;
-    $prepared_sql   = $wpdb->prepare( "SELECT DISTINCT event_id FROM $bookings_table WHERE status IN (%d,%d,%d) AND person_id = %d", EME_RSVP_STATUS_APPROVED, EME_RSVP_STATUS_PENDING, EME_RSVP_STATUS_USERPENDING, $person_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-    return $wpdb->get_col( $prepared_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 }
 
 function eme_db_insert_booking( $event, $booker, $booking ) {
@@ -2402,6 +2217,7 @@ function eme_get_booking_post_answers( $booking, $include_dynamicdata = 1 ) {
     return $answers;
 }
 
+// Backwards compatibility wrapper for eme_store_booking_answers()
 function eme_booking_answers( $booking, $do_update = 1 ) {
     return eme_store_booking_answers( $booking, $do_update );
 }
@@ -3040,10 +2856,6 @@ function eme_get_booked_multiseats( $event_id, $exclude_waiting_list = 0, $only_
         }
     }
     return $result;
-}
-
-function eme_get_booked_multiwaitinglistseats( $event_id ) {
-    return eme_get_booked_multiseats( $event_id, 0, 1 );
 }
 
 function eme_get_paid_seats( $event_id ) {
@@ -5901,13 +5713,6 @@ function eme_is_event_rsvpable() {
     return 0;
 }
 
-function eme_event_needs_approval( $event_id ) {
-    global $wpdb;
-    $events_table = EME_DB_PREFIX . EME_EVENTS_TBNAME;
-    $prepared_sql = $wpdb->prepare( "SELECT registration_requires_approval from $events_table where event_id=%d", $event_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-    return $wpdb->get_var( $prepared_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-}
-
 // the next function returns the price for 1 booking, not taking into account the number of seats or anything
 function eme_get_booking_event_price( $booking ) {
     return $booking['event_price'];
@@ -5934,14 +5739,6 @@ function eme_get_total_booking_price( $booking, $ignore_extras = 0 ) {
         $price = 0;
     }
     return $price;
-}
-
-function eme_bookings_total_booking_seats( $bookings ) {
-    $seats = 0;
-    foreach ( $bookings as $booking ) {
-        $seats += $booking['booking_seats'];
-    }
-    return $seats;
 }
 
 function eme_get_seat_booking_price( $booking ) {
@@ -6002,16 +5799,6 @@ function eme_is_event_rsvp_allowed( $event ) {
     $rsvp_is_active = get_option( 'eme_rsvp_enabled' );
     if ( $rsvp_is_active && $event['event_id'] && $event['event_rsvp'] ) {
         return true;
-    } else {
-        return false;
-    }
-}
-
-// unused function ...
-function eme_is_event_multiprice( $event_id ) {
-    $event = eme_get_event( $event_id );
-    if ( ! empty( $event ) ) {
-        return eme_is_multi( $event['price'] );
     } else {
         return false;
     }
@@ -6153,21 +5940,14 @@ function eme_ajax_bookings_list() {
     if ( $booking_status == 'PENDING' ) {
         if ( ! ( current_user_can( get_option( 'eme_cap_approve' ) ) ||
             current_user_can( get_option( 'eme_cap_author_approve' ) ) ) ) {
-            $fTableResult['Result']  = 'ERROR';
-            $fTableResult['Message'] = __( 'Access denied!', 'events-made-easy' );
-            print wp_json_encode( $fTableResult );
-            wp_die();
+            wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
         }
         // in case the person only has author rights
         if ( ! ( current_user_can( get_option( 'eme_cap_approve' ) ) ) ) {
             $current_userid = get_current_user_id();
             $event_ids_arr  = eme_get_eventids_by_author( $current_userid, $scope, $event_id );
             if ( empty( $event_ids_arr ) ) {
-                $fTableResult['Result']           = 'OK';
-                $fTableResult['Records']          = [];
-                $fTableResult['TotalRecordCount'] = 0;
-                print wp_json_encode( $fTableResult );
-                wp_die();
+                wp_send_json_success( [ 'Records' => [], 'TotalRecordCount' => 0 ] );
             } else {
                 $ids_arr_int = array_map('intval', $event_ids_arr);
                 $placeholders = implode(',', array_fill(0, count($ids_arr_int), '%d'));
@@ -6177,21 +5957,14 @@ function eme_ajax_bookings_list() {
     } elseif ( $booking_status == 'APPROVED' ) {
         if ( ! ( current_user_can( get_option( 'eme_cap_registrations' ) ) ||
             current_user_can( get_option( 'eme_cap_author_registrations' ) ) ) ) {
-            $fTableResult['Result']  = 'ERROR';
-            $fTableResult['Message'] = __( 'Access denied!', 'events-made-easy' );
-            print wp_json_encode( $fTableResult );
-            wp_die();
+            wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
         }
         // in case the person only has author rights
         if ( ! ( current_user_can( get_option( 'eme_cap_registrations' ) ) ) ) {
             $current_userid = get_current_user_id();
             $event_ids_arr  = eme_get_eventids_by_author( $current_userid, $scope, $event_id );
             if ( empty( $event_ids_arr ) ) {
-                $fTableResult['Result']           = 'OK';
-                $fTableResult['Records']          = [];
-                $fTableResult['TotalRecordCount'] = 0;
-                print wp_json_encode( $fTableResult );
-                wp_die();
+                wp_send_json_success( [ 'Records' => [], 'TotalRecordCount' => 0 ] );
             } else {
                 $ids_arr_int = array_map('intval', $event_ids_arr);
                 $placeholders = implode(',', array_fill(0, count($ids_arr_int), '%d'));
@@ -6636,11 +6409,7 @@ function eme_ajax_bookings_list() {
         }
         $rows[] = $line;
     }
-    $fTableResult['Result']           = 'OK';
-    $fTableResult['Records']          = $rows;
-    $fTableResult['TotalRecordCount'] = $recordCount;
-    print wp_json_encode( $fTableResult );
-    wp_die();
+    wp_send_json_success( [ 'Records' => $rows, 'TotalRecordCount' => $recordCount ] );
 }
 
 function eme_ajax_manage_bookings() {
@@ -6755,10 +6524,7 @@ function eme_ajax_manage_bookings() {
             if ( $template_id_subject && $template_id ) {
                 eme_ajax_action_send_booking_mails( $ids_arr, $template_id_subject, $template_id );
             } else {
-                $ajaxResult = [];
-                $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Nothing done.', 'events-made-easy' ) );
-                $ajaxResult['Result']      = 'ERROR';
-                print wp_json_encode( $ajaxResult );
+                wp_send_json_error( eme_message_error_div( __( 'Nothing done.', 'events-made-easy' ) ) );
             }
             break;
         case 'pdf':
@@ -6768,10 +6534,7 @@ function eme_ajax_manage_bookings() {
             if ( $template_id ) {
                 eme_ajax_generate_booking_pdf( $ids_arr, $template_id, $template_id_header, $template_id_footer );
             } else {
-                $ajaxResult = [];
-                $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Nothing done.', 'events-made-easy' ) );
-                $ajaxResult['Result']      = 'ERROR';
-                print wp_json_encode( $ajaxResult );
+                wp_send_json_error( eme_message_error_div( __( 'Nothing done.', 'events-made-easy' ) ) );
             }
             break;
         case 'html':
@@ -6781,10 +6544,7 @@ function eme_ajax_manage_bookings() {
             if ( $template_id ) {
                 eme_ajax_generate_booking_html( $ids_arr, $template_id, $template_id_header, $template_id_footer );
             } else {
-                $ajaxResult = [];
-                $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'Nothing done.', 'events-made-easy' ) );
-                $ajaxResult['Result']      = 'ERROR';
-                print wp_json_encode( $ajaxResult );
+                wp_send_json_error( eme_message_error_div( __( 'Nothing done.', 'events-made-easy' ) ) );
             }
             break;
         }
@@ -6842,18 +6602,16 @@ function eme_ajax_action_rsvp_markpaidandapprove( $ids_arr ) {
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( $mail_ok && $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) . '</p><p>' . __( 'Hint: for a booking on the waiting list, the only allowed action is to move it off the waiting list.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) . '</p><p>' . __( 'Hint: for a booking on the waiting list, the only allowed action is to move it off the waiting list.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_remove_waitinglist( $ids_arr, $action, $send_mail ) {
@@ -6876,18 +6634,16 @@ function eme_ajax_action_remove_waitinglist( $ids_arr, $action, $send_mail ) {
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( $mail_ok && $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_move_waitinglist( $ids_arr, $action, $send_mail, $refund ) {
@@ -6917,24 +6673,26 @@ function eme_ajax_action_move_waitinglist( $ids_arr, $action, $send_mail, $refun
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( ! $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     } elseif ( $mail_ok && $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( ! $mail_ok && $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } elseif ( $mail_ok && ! $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems refunding the payment.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
-    } elseif ( ! $mail_ok && ! $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems sending mail and refunding the payment.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems refunding the payment.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
+    } else {
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems sending mail and refunding the payment.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_rsvp_approve( $ids_arr, $action, $send_mail ) {
@@ -6961,18 +6719,16 @@ function eme_ajax_action_rsvp_approve( $ids_arr, $action, $send_mail ) {
             }
         }
     }
-    $ajaxResult = [];
     if ( $mail_ok && $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) . '</p><p>' . __( 'Hint: for a booking on the waiting list, the only allowed action is to move it off the waiting list.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) . '</p><p>' . __( 'Hint: for a booking on the waiting list, the only allowed action is to move it off the waiting list.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_rsvp_delete( $ids_arr ) {
@@ -6983,15 +6739,11 @@ function eme_ajax_action_rsvp_delete( $ids_arr ) {
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_rsvp_trash( $ids_arr, $action, $send_mail, $refund ) {
@@ -7022,24 +6774,26 @@ function eme_ajax_action_rsvp_trash( $ids_arr, $action, $send_mail, $refund ) {
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( ! $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     } elseif ( $mail_ok && $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( ! $mail_ok && $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } elseif ( $mail_ok && ! $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems refunding the payment.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
-    } elseif ( ! $mail_ok && ! $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems sending mail and refunding the payment.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems refunding the payment.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
+    } else {
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems sending mail and refunding the payment.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_booking_partial_payment( $booking_id, $amount, $send_mail ) {
@@ -7087,18 +6841,16 @@ function eme_ajax_action_booking_partial_payment( $booking_id, $amount, $send_ma
     } else {
         $action_ok = 0;
     }
-    $ajaxResult = [];
     if ( $mail_ok && $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_mark_booking_paid( $ids_arr, $action, $send_mail ) {
@@ -7129,18 +6881,16 @@ function eme_ajax_action_mark_booking_paid( $ids_arr, $action, $send_mail ) {
             }
         }
     }
-    $ajaxResult = [];
     if ( $mail_ok && $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_mark_booking_unpaid( $ids_arr, $action, $send_mail, $refund ) {
@@ -7168,22 +6918,18 @@ function eme_ajax_action_mark_booking_unpaid( $ids_arr, $action, $send_mail, $re
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( ! $action_ok ) {
         if ( $refund ) {
-            $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem refunding the payment, please check your logs.', 'events-made-easy' ) );
+            $message = eme_message_error_div( __( 'There was a problem refunding the payment, please check your logs.', 'events-made-easy' ) );
         } else {
-            $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
+            $message = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
         }
-        $ajaxResult['Result'] = 'ERROR';
+        wp_send_json_error( $message );
     } elseif ( ! $mail_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [ 'Message' => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ), 'Result' => 'WARNING' ] );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_send_booking_mails( $ids_arr, $subject_template_id, $body_template_id ) {
@@ -7208,15 +6954,11 @@ function eme_ajax_action_send_booking_mails( $ids_arr, $subject_template_id, $bo
             }
         }
     }
-    $ajaxResult = [];
     if ( $mail_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The mail has been sent.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The mail has been sent.', 'events-made-easy' ) ) );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_resend_booking_mail( $ids_arr, $action ) {
@@ -7228,23 +6970,16 @@ function eme_ajax_action_resend_booking_mail( $ids_arr, $action ) {
             $mail_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( $mail_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The mail has been sent.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The mail has been sent.', 'events-made-easy' ) ) );
     } else {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There were some problems while sending mail.', 'events-made-easy' ) ) );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_ajax_action_mark_userconfirm( $ids, $action ) {
     eme_mark_booking_userconfirm( $ids );
-    $ajaxResult                = [];
-    $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-    $ajaxResult['Result']      = 'OK';
-    print wp_json_encode( $ajaxResult );
+    wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
 }
 
 function eme_ajax_action_mark_attendance( $ids_arr, $action ) {
@@ -7256,10 +6991,7 @@ function eme_ajax_action_mark_attendance( $ids_arr, $action ) {
             eme_db_insert_attendance( 'event', $booking['person_id'], '', $booking['event_id'] );
         }
     }
-    $ajaxResult                = [];
-    $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'Attendance noted.', 'events-made-easy' ) );
-    $ajaxResult['Result']      = 'OK';
-    print wp_json_encode( $ajaxResult );
+    wp_send_json_success( eme_message_ok_div( __( 'Attendance noted.', 'events-made-easy' ) ) );
 }
 
 function eme_ajax_action_mark_pending( $ids_arr, $action, $send_mail, $refund ) {
@@ -7288,24 +7020,26 @@ function eme_ajax_action_mark_pending( $ids_arr, $action, $send_mail, $refund ) 
             $action_ok = 0;
         }
     }
-    $ajaxResult = [];
     if ( ! $action_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'ERROR';
+        wp_send_json_error( eme_message_error_div( __( 'There was a problem executing the desired action, please check your logs.', 'events-made-easy' ) ) );
     } elseif ( $mail_ok && $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'OK';
+        wp_send_json_success( eme_message_ok_div( __( 'The action has been executed successfully.', 'events-made-easy' ) ) );
     } elseif ( ! $mail_ok && $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems while sending mail.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     } elseif ( $mail_ok && ! $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems refunding the payment.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
-    } elseif ( ! $mail_ok && ! $refund_ok ) {
-        $ajaxResult['htmlmessage'] = eme_message_warning_div( __( 'The action has been executed successfully but there were some problems sending mail and refunding the payment.', 'events-made-easy' ) );
-        $ajaxResult['Result']      = 'WARNING';
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems refunding the payment.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
+    } else {
+        wp_send_json( [
+            'Message'   => eme_message_warning_div( __( 'The action has been executed successfully but there were some problems sending mail and refunding the payment.', 'events-made-easy' ) ),
+            'Result'      => 'WARNING',
+        ] );
     }
-    print wp_json_encode( $ajaxResult );
 }
 
 function eme_generate_booking_pdf( $booking, $event, $template_id, $stream_directly=0 ) {

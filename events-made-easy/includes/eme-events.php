@@ -2267,7 +2267,7 @@ function eme_get_generic_placeholder_handler_definitions() {
             return is_user_logged_in() ? 1 : 0;
         },
         '/#_IS_ADMIN|#_IS_ADMIN_PAGE/' => function( $result, $matches, $ctx ) {
-            return eme_is_admin_request() ? 1 : 0;
+            return eme_is_backend_request() ? 1 : 0;
         },
         '/#_LOCALE/' => function( $result, $matches, $ctx ) {
             return determine_locale();
@@ -2303,7 +2303,7 @@ function eme_replace_generic_placeholders( $format, $target = 'html' ) {
 
     $eme_date_obj_now = new emeExpressiveDate( 'now', EME_TIMEZONE );
     $wp_id            = get_current_user_id();
-    $is_admin_request = eme_is_admin_request();
+    $is_admin_request = eme_is_backend_request();
     // if in the admin interface, use the wp id of the person being edited, where possible
     if ($is_admin_request && isset( $_GET['eme_admin_action'] ) ) {
         if ( $_GET['eme_admin_action'] == 'editBooking' && isset( $_GET['booking_id'] ) ) {
@@ -5070,7 +5070,7 @@ function eme_get_events( $limit = 0, $scope = 'future', $order = 'ASC', $offset 
 
     // if we're not in the admin itf, we don't want draft or unlisted events
     // but Make sure eme_get_events can return all events during cron, important when searching for task submits
-    if ( ! eme_is_admin_request() && ! wp_doing_cron() ) {
+    if ( ! eme_is_backend_request() && ! wp_doing_cron() ) {
         $statuses = [];
         if ( is_user_logged_in() ) {
             $statuses = $include_unlisted
@@ -5676,7 +5676,7 @@ function eme_get_events( $limit = 0, $scope = 'future', $order = 'ASC', $offset 
 
     // extra conditions for authors: if we're in the admin itf, return only the events for which you have the right to change anything
     $current_userid = get_current_user_id();
-    if ( $current_userid && eme_is_admin_request() && ! current_user_can( get_option( 'eme_cap_edit_events' ) ) && ! current_user_can( get_option( 'eme_cap_list_events' ) ) && current_user_can( get_option( 'eme_cap_author_event' ) ) ) {
+    if ( $current_userid && eme_is_backend_request() && ! current_user_can( get_option( 'eme_cap_edit_events' ) ) && ! current_user_can( get_option( 'eme_cap_list_events' ) ) && current_user_can( get_option( 'eme_cap_author_event' ) ) ) {
         $conditions[] = $wpdb->prepare( 'event_author = %d', $current_userid );
     }
  
@@ -5792,7 +5792,7 @@ function eme_get_events( $limit = 0, $scope = 'future', $order = 'ASC', $offset 
             $inflated_events = [];
             if ( ! empty( $events ) ) {
                 // if in the frontend we might want to hide rsvp ended events
-                if ( ! eme_is_admin_request() ) {
+                if ( ! eme_is_backend_request() ) {
                     $eme_rsvp_hide_rsvp_ended_events = get_option( 'eme_rsvp_hide_rsvp_ended_events' );
                 } else {
                     $eme_rsvp_hide_rsvp_ended_events = 0;
@@ -5806,7 +5806,7 @@ function eme_get_events( $limit = 0, $scope = 'future', $order = 'ASC', $offset 
                     }
                     $inflated_events[] = $this_event;
                 }
-                if ( ! eme_is_admin_request() && has_filter( 'eme_event_list_filter' ) ) {
+                if ( ! eme_is_backend_request() && has_filter( 'eme_event_list_filter' ) ) {
                     $inflated_events = apply_filters( 'eme_event_list_filter', $inflated_events );
                 }
             }
@@ -5818,7 +5818,7 @@ function eme_get_events( $limit = 0, $scope = 'future', $order = 'ASC', $offset 
     }
 }
 
-function eme_get_eventids_by_author( $author_id, $scope, $event_id ) {
+function eme_get_eventids_by_author_or_contact( $author_id, $scope, $event_id ) {
     global $wpdb;
     $events_table     = EME_DB_PREFIX . EME_EVENTS_TBNAME;
     $eme_date_obj_now = new emeExpressiveDate( 'now', EME_TIMEZONE );
@@ -5839,7 +5839,7 @@ function eme_get_eventids_by_author( $author_id, $scope, $event_id ) {
         $where = '';
     }
 
-    $prepared_sql = $wpdb->prepare( "SELECT event_id from $events_table WHERE event_author = %d $where", $author_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+    $prepared_sql = $wpdb->prepare( "SELECT event_id from $events_table WHERE (event_author = %d OR event_contactperson_id = %d) $where", $author_id, $author_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
     return $wpdb->get_col( $prepared_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 }
 
@@ -5899,7 +5899,7 @@ function eme_get_rsvp_event_arr( $event_ids ) {
     $conditions[] = 'event_rsvp = 1';
 
     // in the frontend and not logged in, only show public events
-    if ( ! eme_is_admin_request() ) {
+    if ( ! eme_is_backend_request() ) {
         $statuses   = [ EME_EVENT_STATUS_PUBLIC, EME_EVENT_STATUS_UNLISTED ];
         $status_sql = 'event_status IN (' . implode( ',', array_fill( 0, count( $statuses ), '%d' ) ) . ')';
         $params     = $statuses;
@@ -10326,10 +10326,10 @@ function eme_ajax_events_list() {
     global $wpdb;
 
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_events' ) ) ) {
         wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
     }
+    eme_mark_backend_request();
     $wp_id = get_current_user_id();
 
     $PageSize   = intval( $_POST['jtPageSize'] ?? 0 );
@@ -10721,7 +10721,6 @@ function eme_ajax_events_list() {
 
 function eme_ajax_manage_events() {
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
 
     if ( isset( $_POST['do_action'] ) ) {
         $do_action = eme_sanitize_request( $_POST['do_action'] );
@@ -10742,6 +10741,7 @@ function eme_ajax_manage_events() {
                 wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
             }
         }
+        eme_mark_backend_request();
 
         switch ( $do_action ) {
         case 'deleteEvents':
@@ -11078,10 +11078,9 @@ function eme_get_cf_event_ids( $val, $field_id, $is_multi = 0 ) {
 add_action( 'wp_ajax_eme_events_snapselect', 'eme_ajax_events_snapselect' );
 function eme_ajax_events_snapselect() {
     // snapselect gives us paging, but currently we ignore it here and return everything we can
-    header( 'Content-type: application/json; charset=utf-8' );
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
     if ( ! current_user_can( get_option( 'eme_cap_list_events' ) ) ) {
-        wp_send_json_error( esc_html__( 'Access denied!', 'events-made-easy' ) );
+        wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
     }
     $current_userid = get_current_user_id();
     $q              = strtolower( eme_sanitize_request( $_REQUEST['q'] ?? '' ) );
@@ -11116,8 +11115,7 @@ function eme_ajax_events_snapselect() {
     $hasMore = count($records) > $pagesize;
     if ($hasMore)
         $records = array_slice($records, 0, $pagesize);
-    print wp_json_encode( [ 'Records' => $records, 'hasMore' => $hasMore ] );
-    wp_die();
+    wp_send_json( [ 'Records' => $records, 'hasMore' => $hasMore ] );
 }
 
 function eme_get_event_cf_answers_groupingids( $event_id ) {

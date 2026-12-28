@@ -441,7 +441,7 @@ function eme_check_captcha( $properties = [], $remove_captcha_if_ok = 0 ) {
 }
 
 function eme_generate_captchas_html($selected_captcha = '', $eme_captcha_only_logged_out = null) {
-    if ( eme_is_admin_request() ) {
+    if ( eme_is_backend_request() ) {
         return '';
     }
     if ( $eme_captcha_only_logged_out === null ) {
@@ -1149,20 +1149,53 @@ function eme_invite_allows_booking_for( $event_id, $lastname, $firstname, $email
     return true;
 }
 
-// Capability part: may the current user make a booking for somebody else for this event?
-// These are the same rights the backend booking pages require: registrations managers, or the
-// author/contact person of the event when they have the "author" registrations right.
-// Doesn't depend on the (forgeable) referer, so use this where a decision must not be spoofable.
-function eme_user_can_book_for_others( $event ) {
-    if ( empty( $event ) || ! is_array( $event ) || ! is_user_logged_in() ) {
-        return false;
-    }
+// Capability part: may the current user make a booking for this event?
+function eme_user_can_book_for( $event ) {
     if ( current_user_can( get_option( 'eme_cap_registrations' ) ) ) {
         return true;
     }
+    if ( empty( $event ) || ! is_array( $event ) || ! is_user_logged_in() ) {
+        return false;
+    }
     $current_userid = get_current_user_id();
     return current_user_can( get_option( 'eme_cap_author_registrations' ) ) &&
-        ( (int) $event['event_author'] === $current_userid || (int) $event['event_contactperson_id'] === $current_userid );
+        ( (int) ( $event['event_author'] ?? 0 ) === $current_userid || (int) ( $event['event_contactperson_id'] ?? 0 ) === $current_userid );
+}
+
+function eme_user_can_send_mails_for( $event ) {
+    if ( current_user_can( get_option( 'eme_cap_send_other_mails' ) ) ) {
+        return true;
+    }
+    if ( empty( $event ) || ! is_array( $event ) || ! is_user_logged_in() ) {
+        return false;
+    }
+    $current_userid = get_current_user_id();
+    return current_user_can( get_option( 'eme_cap_send_mails' ) ) &&
+        ( (int) ( $event['event_author'] ?? 0 ) === $current_userid || (int) ( $event['event_contactperson_id'] ?? 0 ) === $current_userid );
+}
+
+function eme_user_can_manage_event_bookings( $event, $action = '' ) {
+    if ( ! is_user_logged_in() ) {
+        return false;
+    }
+    $is_approve_action = in_array( $action, [
+        'approveBooking',
+        'markpaidandapprove',
+        'resendPendingBooking',
+        'sendPendingBookingReminder',
+        'unsetwaitinglistBooking',
+    ], true );
+    $all_cap           = $is_approve_action ? 'eme_cap_approve' : 'eme_cap_registrations';
+    if ( current_user_can( get_option( $all_cap ) ) ) {
+        return true;
+    }
+    if ( empty( $event ) || ! is_array( $event ) ) {
+        return false;
+    }
+    $current_userid = get_current_user_id();
+    $author_cap = $is_approve_action ? 'eme_cap_author_approve' : 'eme_cap_author_registrations';
+    return current_user_can( get_option( $author_cap ) ) &&
+        ( (int) ( $event['event_author'] ?? 0 ) === $current_userid || (int) ( $event['event_contactperson_id'] ?? 0 ) === $current_userid );
 }
 
 function eme_rsvp_checkurl( $booking_id ) {
@@ -2287,8 +2320,13 @@ add_action( 'wp_ajax_nopriv_eme_calc_bookingprice', 'eme_calc_bookingprice_ajax'
 function eme_calc_bookingprice_ajax() {
     // has an extra frontend nonce set (even if executed in the backend)
     check_ajax_referer( 'eme_frontend', 'eme_frontend_nonce' );
+    if ( isset( $_POST['eme_admin_nonce'] ) ) {
+        check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
+        if ( current_user_can( get_option( 'eme_cap_registrations' ) ) || current_user_can( get_option( 'eme_cap_author_registrations' ) ) ) {
+            eme_mark_backend_request();
+        }
+    }
 
-    header( 'Content-type: application/json; charset=utf-8' );
     // first detect multibooking
     $event_ids = [];
     if ( isset( $_POST['bookings'] ) ) {
@@ -2309,8 +2347,7 @@ function eme_calc_bookingprice_ajax() {
     }
 
     $result = eme_localized_price( $total, $cur );
-    echo wp_json_encode( [ 'total' => $result ] );
-    wp_die();
+    wp_send_json( [ 'total' => $result ] );
 }
 
 add_action( 'wp_ajax_eme_calc_bookingprice_detail', 'eme_calc_bookingprice_detail_ajax' );
@@ -2318,8 +2355,13 @@ add_action( 'wp_ajax_nopriv_eme_calc_bookingprice_detail', 'eme_calc_bookingpric
 function eme_calc_bookingprice_detail_ajax() {
     // has an extra frontend nonce set (even if executed in the backend)
     check_ajax_referer( 'eme_frontend', 'eme_frontend_nonce' );
+    if ( isset( $_POST['eme_admin_nonce'] ) ) {
+        check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
+        if ( current_user_can( get_option( 'eme_cap_registrations' ) ) || current_user_can( get_option( 'eme_cap_author_registrations' ) ) ) {
+            eme_mark_backend_request();
+        }
+    }
 
-    header( 'Content-type: application/json; charset=utf-8' );
     // first detect multibooking
     $event_ids = [];
     if ( isset( $_POST['bookings'] ) ) {
@@ -2357,8 +2399,7 @@ function eme_calc_bookingprice_detail_ajax() {
         }
     }
 
-    echo wp_json_encode( [ 'total' => $result ] );
-    wp_die();
+    wp_send_json( [ 'total' => $result ] );
 }
 
 // the people dyndata only gets called from the backend, so we use wp ajax and check the admin nonce
@@ -2368,6 +2409,7 @@ function eme_dyndata_people_ajax() {
     if ( ! current_user_can( get_option( 'eme_cap_access_people' ) ) ) {
         wp_die();
     }
+    eme_mark_backend_request();
     // for new persons, the id=0
     if ( isset( $_POST['person_id'] ) ) {
         $person_id = intval( $_POST['person_id'] );
@@ -2449,7 +2491,7 @@ function eme_dyndata_people_ajax() {
             $form_html .= '</table></div>';
         }
     }
-    wp_send_json_success( [ 'html' => $form_html ] );
+    wp_send_json_success( $form_html );
 }
 
 add_action( 'wp_ajax_eme_dyndata_rsvp', 'eme_dyndata_rsvp_ajax' );
@@ -2458,18 +2500,16 @@ function eme_dyndata_rsvp_ajax() {
     // has an extra frontend nonce set (even if executed in the backend)
     check_ajax_referer( 'eme_frontend', 'eme_frontend_nonce' );
 
-    header( 'Content-type: application/json; charset=utf-8' );
-
-    $backend_request = false;
     // the backend forms post an admin nonce, the frontend forms don't: without it this is a frontend
     // request, whatever the (forgeable) referer says
-    if ( ! isset( $_POST['eme_admin_nonce'] ) ) {
-        eme_mark_frontend_request();
-    } else {
-        // nonce present: we already check it
-        check_admin_referer( "eme_admin", 'eme_admin_nonce' );
-        if (eme_is_admin_request()) {
-            $backend_request = true;
+    if ( isset( $_POST['eme_admin_nonce'] ) ) {
+        check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
+        if ( current_user_can( get_option( 'eme_cap_registrations' ) ) || current_user_can( get_option( 'eme_cap_author_registrations' ) ) ) {
+            eme_mark_backend_request();
+        } else {
+            // admin nonce set, but not correct permissions, then we stop
+            $message = eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) );
+            wp_send_json_error( $message, 403 );
         }
     }
 
@@ -2477,12 +2517,12 @@ function eme_dyndata_rsvp_ajax() {
     $event_ids = [];
     if ( ! empty( $_POST['eme_event_ids'] ) ) {
         $event_ids = array_map( 'intval', $_POST['eme_event_ids'] );
-    } elseif ( $backend_request && ! empty( $_POST['event_id'] ) ) {
+    } elseif ( eme_is_backend_request() && ! empty( $_POST['event_id'] ) ) {
         // the case when adding a booking in the backend
         $event_ids = [ 0 => intval( $_POST['event_id'] ) ];
     }
 
-    if ( $backend_request && ! empty( $_POST['booking_id'] ) ) {
+    if ( eme_is_backend_request() && ! empty( $_POST['booking_id'] ) ) {
         // the case when editing a booking in the backend
         $booking_id = intval( $_POST['booking_id'] );
         $booking   = eme_get_booking( $booking_id );
@@ -2501,8 +2541,8 @@ function eme_dyndata_rsvp_ajax() {
         }
  
         // the backend cases need the right to manage the bookings of this event (checked on capabilities, not on the referer)
-        $can_book_for_others = eme_user_can_book_for_others( $event );
-        if ( $backend_request && ! $can_book_for_others ) {
+        $can_book_for_others = eme_user_can_book_for( $event );
+        if ( eme_is_backend_request() && ! $can_book_for_others ) {
             continue;
         }
 
@@ -2544,7 +2584,7 @@ function eme_dyndata_rsvp_ajax() {
             }
         }
     }
-    wp_send_json_success( [ 'html' => do_shortcode( $form_html ) ] );
+    wp_send_json_success( do_shortcode( $form_html ) );
 }
 
 # next is needed so WP doesn't strip rgb()-calls in style colors
@@ -3251,7 +3291,7 @@ function eme_upload_files( $id, $type = 'bookings' ) {
     //$supported_mime_types = wp_get_mime_types();
     $errors               = [];
     $max_upload_wp        = wp_max_upload_size();
-    $eme_is_admin_request = eme_is_admin_request();
+    $eme_is_backend_request = eme_is_backend_request();
     foreach ( $_FILES as $key => $value ) {
         if ( preg_match( '/^FIELD(\d+)_(.*)/', $key, $matches ) ) {
             $field_id = intval( $matches[1] );
@@ -3285,7 +3325,7 @@ function eme_upload_files( $id, $type = 'bookings' ) {
             $errors[] = __( 'Failure creating upload dir, please check your permissions.', 'events-made-easy' );
             continue;
         }
-        if ( $eme_is_admin_request && isset( $_REQUEST['eme_admin_action'] ) ) {
+        if ( $eme_is_backend_request && isset( $_REQUEST['eme_admin_action'] ) ) {
             if ( ! empty( $formfield['admin_values'] ) ) {
                 $field_values = $formfield['admin_values'];
             } else {
@@ -3316,7 +3356,7 @@ function eme_upload_files( $id, $type = 'bookings' ) {
             // first check if upload is required but nothing uploaded
             if ( $fileError == UPLOAD_ERR_NO_FILE || empty( $fileName ) || empty( $fileNameChanged ) || $file_size == 0 ) {
                 // nothing uploaded, so check if we wanted something
-                if ( $formfield['field_required'] && ! $eme_is_admin_request ) {
+                if ( $formfield['field_required'] && ! $eme_is_backend_request ) {
                     $errors[] = __( 'File upload is required.', 'events-made-easy' );
                 } else {
                     continue;
@@ -3378,7 +3418,7 @@ function eme_upload_files( $id, $type = 'bookings' ) {
                 // first check if upload is required but nothing uploaded
                 if ( $fileError == UPLOAD_ERR_NO_FILE || empty( $fileName ) || empty( $fileNameChanged ) || $file_size == 0 ) {
                     // nothing uploaded, so check if we wanted something
-                    if ( $formfield['field_required'] && ! $eme_is_admin_request ) {
+                    if ( $formfield['field_required'] && ! $eme_is_backend_request ) {
                         $errors[] = __( 'File upload is required.', 'events-made-easy' );
                     } else {
                         continue;
@@ -3550,38 +3590,24 @@ function eme_replaceiframe( $text ) {
     return preg_replace_callback( $linksearch, 'eme_buildlink_callback', $text );
 }
 
+// for backwards compat
 function eme_is_admin_request() {
-    // The referer used below is sent by the client, so it can be forged: a logged-in user can post to
-    // admin-ajax.php with a referer pointing to the admin area. The handlers of the frontend form submits
-    // therefore mark themselves as frontend (see eme_mark_frontend_request), after which nothing
-    // the client sends can make the request count as a backend request.
-    if ( defined( 'EME_FRONTEND_REQUEST' ) ) {
-        return false;
+    return eme_is_backend_request();
+}
+function eme_is_backend_request() {
+    // An AJAX request can't prove which page sent it, so it counts as a frontend request unless the
+    // handler declared it a backend request, after checking the nonce and the capability
+    if ( wp_doing_ajax() ) {
+        return defined( 'EME_BACKEND_REQUEST' );
     }
-
-    // Get admin URL and referrer.
-    $admin_url = strtolower( admin_url() );
-    $referrer  = strtolower( wp_get_referer() );
-
-    // Check if this is a admin request. If true, it
-    // could also be a AJAX request from the frontend.
-    if ( is_user_logged_in() && is_admin() ) {
-        // Check if the user comes from an admin page.
-        if ( 0 === strpos( $referrer, $admin_url ) ) {
-            return true;
-        } else {
-            // Check for AJAX requests.
-            return ! wp_doing_ajax();
-        }
-    } else {
-        return false;
-    }
+    // only says the request runs under wp-admin, this is not a permission check
+    return is_user_logged_in() && is_admin();
 }
 
-// to be called first thing in the handlers of the frontend form submits (bookings, members, tasks)
-function eme_mark_frontend_request() {
-    if ( ! defined( 'EME_FRONTEND_REQUEST' ) ) {
-        define( 'EME_FRONTEND_REQUEST', true );
+// to be called by AJAX handlers of backend screens, after their nonce and capability checks
+function eme_mark_backend_request() {
+    if ( ! defined( 'EME_BACKEND_REQUEST' ) ) {
+        define( 'EME_BACKEND_REQUEST', true );
     }
 }
 
@@ -4824,16 +4850,17 @@ function eme_dyndata_occurrences( $condition, $entered_val ) {
     if ( empty( $condition['repeat'] ) ) {
         return 1;
     }
-    return match ( $condition['condition'] ) {
+    // the entered value comes from the visitor, so cap the number of repeats
+    return min( 500, match ( $condition['condition'] ) {
         'lt'    => max( 0, intval( $val ) - intval( $entered_val ) ),
         'gt'    => max( 0, intval( $entered_val ) - intval( $val ) ),
         'ge'    => max( 0, intval( $entered_val ) - intval( $val ) + 1 ),
         default => 1,
-    };
+    } );
 }
 
 function eme_check_extra_charge_value( $formfield, $value ) {
-    if ( ! $formfield['extra_charge'] || eme_is_admin_request() ) {
+    if ( ! $formfield['extra_charge'] || eme_is_backend_request() ) {
         return $value;
     }
     if ( eme_is_multifield( $formfield['field_type'] ) ) {
@@ -4897,7 +4924,7 @@ function eme_allowed_reduction_keys( $booking ) {
         join( ' ', $formats ),
         $event['event_properties']['rsvp_dyndata'] ?? [],
         $_POST['dynamic_bookings'][ $booking['event_id'] ] ?? [], // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only counted
-        fn( $condition ) => eme_dyndata_rsvp_entered( $condition, $event, $booking, eme_user_can_book_for_others( $event ) )
+        fn( $condition ) => eme_dyndata_rsvp_entered( $condition, $event, $booking, eme_user_can_book_for( $event ) )
     );
 }
 

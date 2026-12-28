@@ -4,7 +4,7 @@ Donate link: https://www.e-dynamics.be/wordpress
 Tags: events, memberships, bookings, maps, payment gateways
 Requires at least: 6.0
 Tested up to: 7.2
-Stable tag: 3.4.4
+Stable tag: 3.4.6
 Requires PHP: 8.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -103,6 +103,15 @@ To prevent user-provided text from being executed as a shortcode or EME placehol
 4. Recurrence editing of an event
 
 == Changelog ==
+= 3.4.6 (2026/12/28) =
+* Stricter security checks for managing bookings
+  Credit goes to Agit Dut
+* Stricter security checks for sending event mails
+
+= 3.4.5 (2026/12/28) =
+* make #_CONTACTPERSON placeholder work in gdpr mail
+* better internal security checks
+
 = 3.4.4 (2026/12/27) =
 * Use wp_send_json* calls where possible
 * More checks when adding family members from frontend

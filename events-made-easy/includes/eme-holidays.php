@@ -399,12 +399,12 @@ add_action( 'wp_ajax_eme_manage_holidays', 'eme_ajax_action_manage_holidays' );
 function eme_ajax_action_holidays_list() {
     global $wpdb;
 
-    header( 'Content-type: application/json; charset=utf-8' );
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
 
     if ( !current_user_can( get_option( 'eme_cap_holidays' ) )) {
         wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
+    eme_mark_backend_request();
 
     $table = EME_DB_PREFIX . EME_HOLIDAYS_TBNAME;
     $limit    = eme_get_ftable_limit();
@@ -430,12 +430,12 @@ function eme_ajax_action_holidays_list() {
 
 function eme_ajax_action_manage_holidays() {
     global $wpdb;
-    header( 'Content-type: application/json; charset=utf-8' );
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
 
     if ( !current_user_can( get_option( 'eme_cap_holidays' ) )) {
         wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
+    eme_mark_backend_request();
 
     $table = EME_DB_PREFIX . EME_HOLIDAYS_TBNAME;
     if ( isset( $_POST['do_action'] ) ) {

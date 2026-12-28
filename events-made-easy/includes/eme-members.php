@@ -780,6 +780,18 @@ function eme_get_member( $id ) {
     return $member;
 }
 
+function eme_user_can_edit_member( $member ) {
+    if ( empty( $member ) || ! is_array( $member ) || ! is_user_logged_in() ) {
+        return false;
+    }
+    if ( current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
+        return true;
+    }
+    return current_user_can( get_option( 'eme_cap_author_member' ) ) &&
+        ! empty( $member['person_id'] ) &&
+        eme_get_wpid_by_personid( intval( $member['person_id'] ) ) === get_current_user_id();
+}
+
 function eme_get_active_member_by_personid_membershipid( $person_id, $membership_id ) {
     global $wpdb;
     $table         = EME_DB_PREFIX . EME_MEMBERS_TBNAME;
@@ -999,8 +1011,7 @@ function eme_get_total_member_price( $member, $ignore_extras = 0 ) {
 }
 
 function eme_members_page() {
-    $message        = '';
-    $current_userid = get_current_user_id();
+    $message = '';
 
     if ( isset( $_POST['eme_admin_action'] ) && $_POST['eme_admin_action'] == 'do_addmember' ) {
         if ( current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
@@ -1018,8 +1029,7 @@ function eme_members_page() {
         $member_id = intval( $_POST['member_id'] );
         $send_mail = intval( $_POST['send_mail'] ?? 0 );
         $member    = eme_get_member( $member_id );
-        $wp_id     = eme_get_wpid_by_personid( $member['person_id'] );
-        if ( $member && ( current_user_can( get_option( 'eme_cap_edit_members' ) ) || ( current_user_can( get_option( 'eme_cap_author_member' ) ) && $wp_id == $current_userid ) ) ) {
+        if ( eme_user_can_edit_member( $member ) ) {
             check_admin_referer( 'eme_admin', 'eme_admin_nonce' );
             $res = eme_add_update_member( $member_id, $send_mail );
             if ( $res[2] ) {
@@ -1042,8 +1052,7 @@ function eme_members_page() {
     } elseif ( isset( $_GET['eme_admin_action'] ) && $_GET['eme_admin_action'] == 'edit_member' && isset( $_GET['member_id'] ) ) {
         $member_id = intval( $_GET['member_id'] );
         $member    = eme_get_member( $member_id );
-        $wp_id     = eme_get_wpid_by_personid( $member['person_id'] );
-        if ( $member && ( current_user_can( get_option( 'eme_cap_edit_members' ) ) || ( current_user_can( get_option( 'eme_cap_author_member' ) ) && $wp_id == $current_userid ) ) ) {
+        if ( eme_user_can_edit_member( $member ) ) {
             if ( current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
                 eme_member_edit_layout( $member );
             } else {
@@ -1134,8 +1143,8 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
         ];
         return $res;
     }
-    $eme_is_admin_request = eme_is_admin_request();
-    if ( $eme_is_admin_request) {
+    $eme_is_backend_request = eme_is_backend_request();
+    if ( $eme_is_backend_request) {
         check_admin_referer( 'eme_admin', 'eme_admin_nonce' );
 
         if ( ! empty( $_POST['transferto_membershipid'] ) ) {
@@ -1317,7 +1326,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
         $person_id = 0;
         // who is allowed to register somebody else as a member (author members may only manage their
         // own member info, that's covered by the ownership check on the submitted person id below)
-        $allow_book_for_others = $eme_is_admin_request || current_user_can( get_option( 'eme_cap_edit_members' ) );
+        $allow_book_for_others = $eme_is_backend_request || current_user_can( get_option( 'eme_cap_edit_members' ) );
         $submitted_person      = false;
         if ( ! empty( $_POST['person_id'] ) ) {
             $submitted_person = eme_get_person( intval( $_POST['person_id'] ) );
@@ -1336,7 +1345,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                 // we need at least lastname
                 $err = __( 'Please enter at least the last name for a new member', 'events-made-easy' );
             }
-        } elseif ( ! isset( $_POST['email'] ) || ( ! $eme_is_admin_request && ! eme_is_email_frontend( eme_sanitize_email( $_POST['email'] ) ) ) ) {
+        } elseif ( ! isset( $_POST['email'] ) || ( ! $eme_is_backend_request && ! eme_is_email_frontend( eme_sanitize_email( $_POST['email'] ) ) ) ) {
             // we need an email
             $err = __( 'Please enter a valid email address', 'events-made-easy' );
         } elseif ( $membership['properties']['create_wp_user'] && ! eme_is_email( eme_sanitize_email( $_POST['email'] ) ) ) {
@@ -1345,7 +1354,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
         } else {
             // only the backend can pass a wp id (to link a NEW person to the selected wp user): for the frontend
             // eme_add_update_person_from_form decides (our own wp id for a new person, never for an existing one)
-            $wp_id = $eme_is_admin_request ? eme_get_wpid_by_post() : 0;
+            $wp_id = $eme_is_backend_request ? eme_get_wpid_by_post() : 0;
             $bookerLastName = eme_sanitize_request( $_POST['lastname'] );
             if ( isset( $_POST['firstname'] ) ) {
                 $bookerFirstName = eme_sanitize_request( $_POST['firstname'] );
@@ -1354,7 +1363,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
             }
             $bookerEmail = eme_sanitize_email( $_POST['email'] );
 
-            if ( ! $eme_is_admin_request && ! $allow_book_for_others && $membership['properties']['registration_wp_users_only'] &&
+            if ( ! $eme_is_backend_request && ! $allow_book_for_others && $membership['properties']['registration_wp_users_only'] &&
                 ! eme_person_is_own_or_new_for_user( $bookerLastName, $bookerFirstName, $bookerEmail ) ) {
                 // for wp users only memberships, those who may not register somebody else can only use their own person
                 $err = __( 'The name and email address you entered do not match your account.', 'events-made-easy' );
@@ -1413,7 +1422,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                     $upload_failures = eme_upload_files( $member_id, 'members' );
                     // upload failures: in the backend, just show them, in the frontend: only show them and delete the member again
                     if ( ! empty( $upload_failures ) ) {
-                        if ( $eme_is_admin_request ) {
+                        if ( $eme_is_backend_request ) {
                             $result  = __( 'Member added, but there were some problems uploading files', 'events-made-easy' );
                             $result .= $upload_failures;
                         } else {
@@ -1423,7 +1432,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                         }
                     } else {
                         // make sure to update the discount count and any other discount info if applied
-                        if ( ! $eme_is_admin_request && ! empty( $member['discountids'] ) ) {
+                        if ( ! $eme_is_backend_request && ! empty( $member['discountids'] ) ) {
                             eme_update_member_discounts( $member );
                         }
 
@@ -1441,7 +1450,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                                 $familymember_id = eme_is_member( $familymember_person_id, $membership_id );
                                 // only the backend may move an existing membership into a family: the frontend
                                 // caller only knows a name and email, that does not prove he may change it
-                                if ( $familymember_id && ! $eme_is_admin_request ) {
+                                if ( $familymember_id && ! $eme_is_backend_request ) {
                                     continue;
                                 }
                                 // never take member columns from the submitted data, only the custom field answers
@@ -1466,7 +1475,7 @@ function eme_add_update_member( $member_id = 0, $send_mail = 1 ) {
                         $payment_id = eme_create_member_payment( $member_id );
                         $member     = eme_get_member( $member_id );
                         // send mail if either from the frontend or from backend if send_mail=1, but not if the member is a familymember
-                        if ( ( ! $eme_is_admin_request || $send_mail == 1 ) && ! $member['related_member_id'] ) {
+                        if ( ( ! $eme_is_backend_request || $send_mail == 1 ) && ! $member['related_member_id'] ) {
                             $res2 = eme_email_member_action( $member, 'newMember' );
                             if ( $member['paid'] ) {
                                 $res2 = eme_email_member_action( $member, 'markPaid' );
@@ -3846,30 +3855,37 @@ add_action( 'wp_ajax_nopriv_eme_calc_memberprice', 'eme_calc_memberprice_ajax' )
 function eme_calc_memberprice_ajax() {
     // has an extra frontend nonce set (even if executed in the backend)
     check_ajax_referer( 'eme_frontend', 'eme_frontend_nonce' );
+    $eme_admin_nonce = isset( $_POST['eme_admin_nonce'] );
+    if ( $eme_admin_nonce ) {
+        check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
+    }
 
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( isset( $_POST['membership_id'] ) ) {
         $membership_id = intval( $_POST['membership_id'] );
     }
     if ( isset( $_POST['member_id'] ) ) {
-        check_admin_referer( 'eme_admin', 'eme_admin_nonce' );
-        $member        = eme_get_member( intval( $_POST['member_id'] ) );
+        $member = eme_get_member( intval( $_POST['member_id'] ) );
+        if ( ! eme_user_can_edit_member( $member ) ) {
+            wp_die();
+        }
         $membership_id = $member['membership_id'];
+        if ( $eme_admin_nonce ) {
+            eme_mark_backend_request();
+        }
+    } elseif ( $eme_admin_nonce && current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
+        eme_mark_backend_request();
     }
     if ( ! $membership_id ) {
-        echo wp_json_encode( [ 'total' => '' ] );
-        return;
+        wp_send_json( [ 'total' => '' ] );
     }
     $membership = eme_get_membership( $membership_id );
     if ( ! $membership ) {
-        echo wp_json_encode( [ 'total' => '' ] );
-        return;
+        wp_send_json( [ 'total' => '' ] );
     }
     $total  = eme_calc_price_fake_member( $membership );
     $cur    = $membership['properties']['currency'];
     $result = eme_localized_price( $total, $cur );
-    echo wp_json_encode( [ 'total' => $result ] );
-    wp_die();
+    wp_send_json( [ 'total' => $result ] );
 }
 
 add_action( 'wp_ajax_eme_calc_memberprice_detail', 'eme_calc_memberprice_detail_ajax' );
@@ -3877,24 +3893,32 @@ add_action( 'wp_ajax_nopriv_eme_calc_memberprice_detail', 'eme_calc_memberprice_
 function eme_calc_memberprice_detail_ajax() {
     // has an extra frontend nonce set (even if executed in the backend)
     check_ajax_referer( 'eme_frontend', 'eme_frontend_nonce' );
+    $eme_admin_nonce = isset( $_POST['eme_admin_nonce'] );
+    if ( $eme_admin_nonce ) {
+        check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
+    }
 
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( isset( $_POST['membership_id'] ) ) {
         $membership_id = intval( $_POST['membership_id'] );
     }
     if ( isset( $_POST['member_id'] ) ) {
-        check_admin_referer( 'eme_admin', 'eme_admin_nonce' );
-        $member        = eme_get_member( intval( $_POST['member_id'] ) );
+        $member = eme_get_member( intval( $_POST['member_id'] ) );
+        if ( ! eme_user_can_edit_member( $member ) ) {
+            wp_die();
+        }
         $membership_id = $member['membership_id'];
+        if ( $eme_admin_nonce ) {
+            eme_mark_backend_request();
+        }
+    } elseif ( $eme_admin_nonce && current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
+        eme_mark_backend_request();
     }
     if ( ! $membership_id ) {
-        echo wp_json_encode( [ 'total' => '' ] );
-        return;
+        wp_send_json( [ 'total' => '' ] );
     }
     $membership = eme_get_membership( $membership_id );
     if ( ! $membership ) {
-        echo wp_json_encode( [ 'total' => '' ] );
-        return;
+        wp_send_json( [ 'total' => '' ] );
     }
     $total  = eme_calc_price_fake_member( $membership );
     $cur    = $membership['properties']['currency'];
@@ -3912,8 +3936,7 @@ function eme_calc_memberprice_detail_ajax() {
         $result .= eme_localized_price( $total, $cur );
     }
 
-    echo wp_json_encode( [ 'total' => $result ] );
-    wp_die();
+    wp_send_json( [ 'total' => $result ] );
 }
 
 add_action( 'wp_ajax_eme_dyndata_familymember', 'eme_dyndata_familymember_ajax' );
@@ -3922,13 +3945,13 @@ function eme_dyndata_familymember_ajax() {
     // has an extra frontend nonce set (even if executed in the backend)
     check_ajax_referer( 'eme_frontend', 'eme_frontend_nonce' );
 
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( isset( $_POST['membership_id'] ) ) {
         $membership_id = intval( $_POST['membership_id'] );
     } else {
         return;
     }
-    $count      = intval( $_POST['familycount'] ?? 0 );
+    // count comes from visitors, cap it to a sensible value
+    $count      = min( 100, intval( $_POST['familycount'] ?? 0 ) );
     $form_html  = '';
     $membership = eme_get_membership( $membership_id );
     if ( ! eme_is_empty_string( $membership['properties']['familymember_form_text'] ) ) {
@@ -3947,7 +3970,7 @@ function eme_dyndata_familymember_ajax() {
     for ( $i = 1;$i <= $count;$i++ ) {
         $form_html .= eme_replace_membership_familyformfields_placeholders( $format, $i );
     }
-    wp_send_json_success( [ 'html' => do_shortcode( $form_html ) ] );
+    wp_send_json_success( do_shortcode( $form_html ) );
 }
 
 add_action( 'wp_ajax_eme_dyndata_member', 'eme_dyndata_member_ajax' );
@@ -3958,27 +3981,41 @@ function eme_dyndata_member_ajax() {
 
     // the backend forms post an admin nonce, the frontend forms don't: without it this is a frontend
     // request, whatever the (forgeable) referer says
-    if ( ! isset( $_POST['eme_admin_nonce'] ) ) {
-        eme_mark_frontend_request();
+    $eme_admin_nonce = isset( $_POST['eme_admin_nonce'] );
+    if ( $eme_admin_nonce ) {
+        check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
     }
 
-    header( 'Content-type: application/json; charset=utf-8' );
     $membership_id = 0;
     if ( ! empty( $_POST['membership_id'] ) ) {
         $membership_id = intval( $_POST['membership_id'] );
     }
 
     if ( ! empty( $_POST['member_id'] ) ) {
-        if (eme_is_admin_request()) {
-            check_admin_referer( 'eme_admin', 'eme_admin_nonce' );
-        }
-        if ( ! current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
+        $member = eme_get_member( intval( $_POST['member_id'] ) );
+        if ( ! eme_user_can_edit_member( $member ) ) {
+            // admin nonce set, but not correct permissions, then we stop
+            if ( $eme_admin_nonce ) {
+                $message = eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) );
+                wp_send_json_error( $message, 403 );
+            }
             wp_die();
         }
-        $member        = eme_get_member( intval( $_POST['member_id'] ) );
         $membership_id = $member['membership_id'];
+        if ( $eme_admin_nonce ) {
+            eme_mark_backend_request();
+        }
     } else {
         $member = [];
+        if ( $eme_admin_nonce ) {
+            if ( current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
+                eme_mark_backend_request();
+            } else {
+                // admin nonce set, but not correct permissions, then we stop
+                $message = eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) );
+                wp_send_json_error( $message, 403 );
+            }
+        }
     }
 
     $form_html = '';
@@ -4014,7 +4051,7 @@ function eme_dyndata_member_ajax() {
             }
         }
     }
-    wp_send_json_success( [ 'html' => do_shortcode( $form_html ) ] );
+    wp_send_json_success( do_shortcode( $form_html ) );
 }
 
 function eme_get_member_post_answers( $member, $include_dynamicdata = 1, $original_post_memberdata=[] ) {
@@ -4209,7 +4246,7 @@ function eme_store_member_answers( $member, $do_update = 1, $original_post_membe
         if ( $answer['extra_charge'] ) {
             $amount = eme_extra_charge_amount( $answer['answer'] );
             // a reduction only counts once, and only for a field the visitor was really shown
-            if ( $amount < 0 && ! eme_is_admin_request() ) {
+            if ( $amount < 0 && ! eme_is_backend_request() ) {
                 $allowed = $allowed ?? eme_allowed_member_reduction_keys( $member );
                 if ( ! eme_use_reduction( $answer, $allowed, $seen ) ) {
                     $amount = 0;
@@ -5468,7 +5505,6 @@ function eme_access_meta_box_save( $post_id ) {
 add_action( 'wp_ajax_eme_add_member', 'eme_add_member_ajax' );
 add_action( 'wp_ajax_nopriv_eme_add_member', 'eme_add_member_ajax' );
 function eme_add_member_ajax() {
-    eme_mark_frontend_request();
     if ( ! isset( $_POST['honeypot_check'] ) || ! empty( $_POST['honeypot_check'] ) ) {
         $form_html = __( "Bot detected. If you believe you've received this message in error please contact the site owner.", 'events-made-easy' );
         wp_send_json_error( $form_html );
@@ -6808,10 +6844,10 @@ function eme_ajax_memberperson_snapselect() {
     $members_table = EME_DB_PREFIX . EME_MEMBERS_TBNAME;
 
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
         wp_die();
     }
+    eme_mark_backend_request();
 
     $q                 = strtolower( eme_sanitize_request( $_REQUEST['q'] ?? '' ) );
     $exclude_personid  = intval( $_REQUEST['exclude_personid'] ?? 0 );
@@ -6854,8 +6890,7 @@ function eme_ajax_memberperson_snapselect() {
     $hasMore = count($records) > $pagesize;
     if ($hasMore)
         $records = array_slice($records, 0, $pagesize);
-    print wp_json_encode( [ 'Records' => $records, 'hasMore' => $hasMore ] );
-    wp_die();
+    wp_send_json( [ 'Records' => $records, 'hasMore' => $hasMore ] );
 }
 
 /**
@@ -6866,10 +6901,10 @@ function eme_ajax_memberperson_snapselect() {
 function eme_ajax_membermainaccount_snapselect() {
     global $wpdb;
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
         wp_die();
     }
+    eme_mark_backend_request();
 
     $q             = strtolower( eme_sanitize_request( $_REQUEST['q'] ?? '' ) );
     $member_id     = intval( $_REQUEST['member_id'] ?? 0 );
@@ -6898,9 +6933,8 @@ function eme_ajax_membermainaccount_snapselect() {
     $hasMore = count($records) > $pagesize;
     if ($hasMore)
         $records = array_slice($records, 0, $pagesize);
-    print wp_json_encode( [ 'Records' => $records, 'hasMore' => $hasMore ] );
+    wp_send_json( [ 'Records' => $records, 'hasMore' => $hasMore ] );
 
-    wp_die();
 }
 
 add_action( 'wp_ajax_eme_memberperson_snapselect',     'eme_ajax_memberperson_snapselect' );
@@ -6916,10 +6950,11 @@ add_action( 'wp_ajax_eme_store_members_query', 'eme_ajax_store_members_query' );
 function eme_ajax_memberships_list() {
     global $wpdb;
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
         wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
+    eme_mark_backend_request();
+
     $status_active = EME_MEMBER_STATUS_ACTIVE;
     $status_grace  = EME_MEMBER_STATUS_GRACE;
     $table         = EME_DB_PREFIX . EME_MEMBERSHIPS_TBNAME;
@@ -7032,13 +7067,13 @@ function eme_ajax_memberships_list() {
 function eme_ajax_members_list( ) {
     global $wpdb;
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
-    $eme_member_status_array = eme_member_status_array();
-    $pgs                     = eme_payment_gateways();
-
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
         wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
+    eme_mark_backend_request();
+
+    $eme_member_status_array = eme_member_status_array();
+    $pgs                     = eme_payment_gateways();
 
     $search_terms = eme_json_decode_safe(eme_sanitize_request($_POST));
     $count_sql = eme_get_sql_members_searchfields( $search_terms, 1 );
@@ -7169,10 +7204,10 @@ function eme_ajax_members_snapselect() {
     global $wpdb;
 
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
         wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
+    eme_mark_backend_request();
 
     $people_table      = EME_DB_PREFIX . EME_PEOPLE_TBNAME;
     $members_table     = EME_DB_PREFIX . EME_MEMBERS_TBNAME;
@@ -7204,16 +7239,16 @@ function eme_ajax_members_snapselect() {
     $hasMore = count($records) > $pagesize;
     if ($hasMore)
         $records = array_slice($records, 0, $pagesize);
-    print wp_json_encode( [ 'Records' => $records, 'hasMore' => $hasMore ] );
-    wp_die();
+    wp_send_json( [ 'Records' => $records, 'hasMore' => $hasMore ] );
 }
 
 function eme_ajax_store_members_query() {
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( ! current_user_can( get_option( 'eme_cap_list_members' ) ) ) {
-        wp_die();
+        wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
     }
+    eme_mark_backend_request();
+
     if ( ! empty( $_POST['dynamicgroupname'] ) ) {
         $group         = [];
         $group['type'] = 'dynamic_members';
@@ -7251,38 +7286,31 @@ function eme_ajax_manage_members() {
         if ( ! eme_is_integer_array( $ids_arr ) || ! current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
             wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
         }
+        eme_mark_backend_request();
 
         switch ( $do_action ) {
         case 'deleteMembers':
-            header( 'Content-type: application/json; charset=utf-8' );
             eme_ajax_action_delete_members( $ids_arr, $trash_person );
             break;
         case 'acceptPayment':
-            header( 'Content-type: application/json; charset=utf-8' );
             eme_ajax_action_payment_membership( $ids_arr, $send_mail );
             break;
         case 'markUnpaid':
-            header( 'Content-type: application/json; charset=utf-8' );
             eme_ajax_action_set_member_unpaid( $ids_arr, 'updateMember', $send_mail );
             break;
         case 'stopMembership':
-            header( 'Content-type: application/json; charset=utf-8' );
             eme_ajax_action_stop_membership( $ids_arr, 'stopMember', $send_mail );
             break;
         case 'resendPendingMember':
-            header( 'Content-type: application/json; charset=utf-8' );
             eme_ajax_action_resend_pending_member( $ids_arr, $do_action );
             break;
         case 'resendPaidMember':
-            header( 'Content-type: application/json; charset=utf-8' );
             eme_ajax_action_resend_paid_member( $ids_arr, $do_action );
             break;
         case 'resendExpirationReminders':
-            header( 'Content-type: application/json; charset=utf-8' );
             eme_ajax_action_resend_member_reminders( $ids_arr );
             break;
         case 'memberMails':
-            header( 'Content-type: application/json; charset=utf-8' );
             $template_id_subject = intval( $_POST['membermail_template_subject'] ?? 0 );
             $template_id         = intval( $_POST['membermail_template'] ?? 0 );
             if ( $template_id_subject && $template_id ) {
@@ -7314,7 +7342,6 @@ function eme_ajax_manage_members() {
 
 function eme_ajax_manage_memberships() {
     check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
     if ( isset( $_POST['do_action'] ) ) {
         $do_action = eme_sanitize_request( $_POST['do_action'] );
 
@@ -7325,6 +7352,8 @@ function eme_ajax_manage_memberships() {
         if ( ! $ids_ok || ! current_user_can( get_option( 'eme_cap_edit_members' ) ) ) {
             wp_send_json_error( eme_message_error_div( __( 'Access denied!', 'events-made-easy' ) ) );
         }
+        eme_mark_backend_request();
+
         switch ( $do_action ) {
         case 'showMembershipStats':
             wp_send_json_success( eme_get_membership_stats( $ids ) );

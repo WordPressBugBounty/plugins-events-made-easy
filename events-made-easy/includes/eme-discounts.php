@@ -326,7 +326,7 @@ function eme_booking_discount( $event, $booking ) {
         }
 	}
 
-	if ( eme_is_admin_request() ) {
+	if ( eme_is_backend_request() ) {
 		if ( isset( $_POST['DISCOUNT'] ) ) {
 			$total_discount = sprintf( '%01.2f', floatval( $_POST['DISCOUNT'] ) );
 			$booking_discount = sprintf( '%01.2f', $booking['discount'] );
@@ -425,7 +425,7 @@ function eme_member_discount( $membership, $member ) {
         }
     }
 
-	if ( eme_is_admin_request() ) {
+	if ( eme_is_backend_request() ) {
 		if ( isset( $_POST['DISCOUNT'] ) ) {
 			$total_discount = sprintf( '%01.2f', floatval( $_POST['DISCOUNT'] ) );
 			$member_discount = sprintf( '%01.2f', $member['discount'] );
@@ -1520,7 +1520,10 @@ add_action( 'wp_ajax_eme_dgroups_snapselect', 'eme_ajax_dgroups_snapselect' );
 function eme_ajax_discounts_list() {
 	global $wpdb;
 	check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
+	if ( ! current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
+		wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
+    }
+    eme_mark_backend_request();
 	$table        = EME_DB_PREFIX . EME_DISCOUNTS_TBNAME;
 	// The toolbar search input
 	$q           = eme_sanitize_request( $_POST['q'] ?? [] );
@@ -1546,43 +1549,42 @@ function eme_ajax_discounts_list() {
             }
         }
 	}
-	if ( current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
-		$sql         = "SELECT COUNT(*) FROM $table $where";
-		$recordCount = $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where clause are safe variables
-        $limit       = eme_get_ftable_limit();
-		$orderby     = eme_get_ftable_orderby();
+    $sql         = "SELECT COUNT(*) FROM $table $where";
+    $recordCount = $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where clause are safe variables
+    $limit       = eme_get_ftable_limit();
+    $orderby     = eme_get_ftable_orderby();
 
-		$sql  = "SELECT * FROM $table $where $orderby $limit";
-		$rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where/orderby/limit are safe variables
-		foreach ( $rows as $key => &$row ) {
-			$selected_dgroup = $row['dgroup'];
-			// let's see if the dgroup is an csv of integers, if so: convert to names
-			$selected_dgroup_arr = explode( ',', $selected_dgroup );
-			$res_arr             = [];
-            foreach ( $selected_dgroup_arr as $dgroup_name ) { // array can be mix of names and ids
-                $dgroup = eme_get_discountgroup( $dgroup_name );
-                if ( ! empty( $dgroup ) ) {
-                    $res_arr[] = $dgroup['name'];
-                }
+    $sql  = "SELECT * FROM $table $where $orderby $limit";
+    $rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where/orderby/limit are safe variables
+    foreach ( $rows as $key => &$row ) {
+        $selected_dgroup = $row['dgroup'];
+        // let's see if the dgroup is an csv of integers, if so: convert to names
+        $selected_dgroup_arr = explode( ',', $selected_dgroup );
+        $res_arr             = [];
+        foreach ( $selected_dgroup_arr as $dgroup_name ) { // array can be mix of names and ids
+            $dgroup = eme_get_discountgroup( $dgroup_name );
+            if ( ! empty( $dgroup ) ) {
+                $res_arr[] = $dgroup['name'];
             }
-            $selected_dgroup = join( ',', $res_arr );
-			$row['dgroup'] = $selected_dgroup;
-			$row['type']             = eme_get_discounttype( $row['type'] );
-            $row['strcase']      = ( $row['strcase'] == 1 ) ? __( 'Yes', 'events-made-easy' ) : __( 'No', 'events-made-easy' );
-            $row['use_per_seat'] = ( $row['use_per_seat'] == 1 ) ? __( 'Yes', 'events-made-easy' ) : __( 'No', 'events-made-easy' );
-            $row['name']         = "<a href='" . esc_url( wp_nonce_url( admin_url( 'admin.php?page=eme-discounts&eme_admin_action=edit_discount&id=' . $row['id'] ), 'eme_admin', 'eme_admin_nonce' ) ) . "'>" . $row['name'] . '</a>';
-		}
-        unset($row);
-		wp_send_json_success( [ 'Records' => $rows, 'TotalRecordCount' => $recordCount ] );
-	} else {
-		wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
-	}
+        }
+        $selected_dgroup = join( ',', $res_arr );
+        $row['dgroup'] = $selected_dgroup;
+        $row['type']             = eme_get_discounttype( $row['type'] );
+        $row['strcase']      = ( $row['strcase'] == 1 ) ? __( 'Yes', 'events-made-easy' ) : __( 'No', 'events-made-easy' );
+        $row['use_per_seat'] = ( $row['use_per_seat'] == 1 ) ? __( 'Yes', 'events-made-easy' ) : __( 'No', 'events-made-easy' );
+        $row['name']         = "<a href='" . esc_url( wp_nonce_url( admin_url( 'admin.php?page=eme-discounts&eme_admin_action=edit_discount&id=' . $row['id'] ), 'eme_admin', 'eme_admin_nonce' ) ) . "'>" . $row['name'] . '</a>';
+    }
+    unset($row);
+    wp_send_json_success( [ 'Records' => $rows, 'TotalRecordCount' => $recordCount ] );
 }
 
 function eme_ajax_discountgroups_list() {
 	global $wpdb;
 	check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
-    header( 'Content-type: application/json; charset=utf-8' );
+	if ( ! current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
+		wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
+    }
+    eme_mark_backend_request();
 	$table        = EME_DB_PREFIX . EME_DISCOUNTGROUPS_TBNAME;
 	// The toolbar search input
 	$q           = eme_sanitize_request( $_POST['q'] ?? [] );
@@ -1608,21 +1610,17 @@ function eme_ajax_discountgroups_list() {
             }
         }
 	}
-	if ( current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
-		$sql         = "SELECT COUNT(*) FROM $table $where";
-		$recordCount = $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where clause are safe variables
-        $limit       = eme_get_ftable_limit();
-		$orderby     = eme_get_ftable_orderby();
+    $sql         = "SELECT COUNT(*) FROM $table $where";
+    $recordCount = $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where clause are safe variables
+    $limit       = eme_get_ftable_limit();
+    $orderby     = eme_get_ftable_orderby();
 
-		$sql  = "SELECT * FROM $table $where $orderby $limit";
-		$rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where/orderby/limit are safe variables
-		foreach ( $rows as $key => $row ) {
-				$rows[ $key ]['name'] = "<a href='" . esc_url( wp_nonce_url( admin_url( 'admin.php?page=eme-discounts&eme_admin_action=edit_dgroup&id=' . $row['id'] ), 'eme_admin', 'eme_admin_nonce' ) ) . "'>" . $row['name'] . '</a>';
-		}
-		wp_send_json_success( [ 'Records' => $rows, 'TotalRecordCount' => $recordCount ] );
-	} else {
-		wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
-	}
+    $sql  = "SELECT * FROM $table $where $orderby $limit";
+    $rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name and pre-escaped where/orderby/limit are safe variables
+    foreach ( $rows as $key => $row ) {
+        $rows[ $key ]['name'] = "<a href='" . esc_url( wp_nonce_url( admin_url( 'admin.php?page=eme-discounts&eme_admin_action=edit_dgroup&id=' . $row['id'] ), 'eme_admin', 'eme_admin_nonce' ) ) . "'>" . $row['name'] . '</a>';
+    }
+    wp_send_json_success( [ 'Records' => $rows, 'TotalRecordCount' => $recordCount ] );
 }
 
 function eme_ajax_discounts_snapselect() {
@@ -1632,6 +1630,8 @@ function eme_ajax_discounts_snapselect() {
 	if (! current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
 		wp_die();
 	}
+    eme_mark_backend_request();
+
 	$table        = EME_DB_PREFIX . EME_DISCOUNTS_TBNAME;
 	$q            = strtolower( eme_sanitize_request( $_REQUEST['q'] ?? '' ) );
 	if ( ! empty( $q ) ) {
@@ -1657,8 +1657,7 @@ function eme_ajax_discounts_snapselect() {
     $hasMore = count($records) > $pagesize;
     if ($hasMore)
         $records = array_slice($records, 0, $pagesize);
-    print wp_json_encode( [ 'Records' => $records, 'hasMore' => $hasMore ] );
-	wp_die();
+    wp_send_json( [ 'Records' => $records, 'hasMore' => $hasMore ] );
 }
 
 function eme_ajax_dgroups_snapselect() {
@@ -1668,6 +1667,7 @@ function eme_ajax_dgroups_snapselect() {
 	if (! current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
 		wp_die();
 	}
+    eme_mark_backend_request();
 	$table        = EME_DB_PREFIX . EME_DISCOUNTGROUPS_TBNAME;
 	$q            = strtolower( eme_sanitize_request( $_REQUEST['q'] ?? '' ) );
 	if ( ! empty( $q ) ) {
@@ -1693,15 +1693,16 @@ function eme_ajax_dgroups_snapselect() {
     $hasMore = count($records) > $pagesize;
     if ($hasMore)
         $records = array_slice($records, 0, $pagesize);
-    print wp_json_encode( [ 'Records' => $records, 'hasMore' => $hasMore ] );
-	wp_die();
+    wp_send_json( [ 'Records' => $records, 'hasMore' => $hasMore ] );
 }
 
 function eme_ajax_manage_discounts() {
 	check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
 	if (! current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
-		wp_die();
+		wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
 	}
+    eme_mark_backend_request();
+
 	$message           = '';
     $do_action = eme_sanitize_request( $_REQUEST['do_action'] ?? '' );
     switch ( $do_action ) {
@@ -1757,8 +1758,10 @@ function eme_ajax_manage_discounts() {
 function eme_ajax_manage_discountgroups() {
 	check_ajax_referer( 'eme_admin', 'eme_admin_nonce' );
 	if (! current_user_can( get_option( 'eme_cap_discounts' ) ) ) {
-		wp_die();
+		wp_send_json_error( __( 'Access denied!', 'events-made-easy' ) );
 	}
+    eme_mark_backend_request();
+
 	$message           = '';
     $do_action = eme_sanitize_request( $_REQUEST['do_action'] ?? '' );
     switch ( $do_action ) {
